@@ -21,7 +21,7 @@
 - fixed potential Blocks Checkout failures when the WooCommerce session was not initialized during Store API requests
 - fixed Blocks Checkout orders sometimes saving a stale shipping rate or a parcel machine left over from a previously selected shipping method
 - fixed an infinite shipping method update loop on the Cart page with themes that reload the cart after a shipping method change
-- fixed order updates overwriting cash-on-delivery settings. The payment method determines cash on delivery until an administrator explicitly changes the service on the order.
+- fixed order updates overwriting cash-on-delivery settings. For new orders, cash on delivery follows the payment method until an administrator changes the service. Existing saved values are preserved. If cash on delivery was incorrectly switched off before the update, re-enable it in the order editor.
 - updated terminal-mapping library to v2.0.0
 - updated the plugin name and terminology (Omniva shipping → Omniva Delivery, terminal → parcel machine, labels → address cards, delivery location → delivery point, pickup → courier collection) and refreshed LT, LV and EE translations
 
