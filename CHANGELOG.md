@@ -8,7 +8,7 @@
 - added a redesigned, tabbed settings interface for shipping methods, delivery countries, prices, sender information, order fulfilment and design options, with country tabs, international-service controls, drag-and-drop method ordering, unsaved-change handling and responsive layouts
 - added a full-width parcel machines map for classic and block-based Cart and Checkout pages with location search, geolocation, postcode-based distance sorting, distance-origin display and postcode editing, change actions and loading, error and no-results states
 - added country-aware sender phone controls and a custom courier collection-window input in the admin settings
-- added compatibility with WP Overnight PDF Invoices & Packing Slips to show the Omniva delivery method and the selected parcel machine or courier delivery address on PDF invoices
+- added compatibility with "WP Overnight PDF Invoices & Packing Slips" to show the Omniva delivery method and the selected parcel machine or courier delivery address on PDF invoices
 
 ### Improved
 - improved initial setup by selecting the default API account country from the site locale
@@ -19,7 +19,6 @@
 - improved address card generation: the generate and regenerate actions are now disabled with a hint when the shop name, city, postcode or mobile number is missing, instead of returning an API error, while existing address cards can still be printed
 - improved Blocks Checkout by validating the selected parcel machine against the available parcel machines for the shipping country and method
 - improved the settings and manifest pages to stay usable through server-rendered fallbacks when their enhancement scripts fail to load
-- improved PDF invoice generation by reusing the loaded order and delivery method configuration
 - improved parcel machine lookups by reading and decoding the location catalog once per request and refreshing the cached data after a successful catalog update
 - changed additional Omniva services to save immediately when their checkbox is changed in the WooCommerce order editor. The order Update action and integrations posting legacy `omnivalt_<service>` form fields no longer save these selections.
 

@@ -136,18 +136,15 @@ class OmnivaLt_Compat_Wpo_Pdf_Invoices
       return $totals;
     }
 
-    $has_omniva = false;
-    $names = array();
-    foreach ( $order->get_shipping_methods() as $item ) {
-      if ( $item->get_method_id() === 'omnivalt' ) {
-        $has_omniva = true;
-        $names[] = 'Omniva';
-      } else {
-        $names[] = $item->get_name();
-      }
-    }
-    if ( ! $has_omniva ) {
+    $shipping_methods = $order->get_shipping_methods();
+    $delivery = self::get_delivery_method($order, $shipping_methods);
+    if ( $delivery === null ) {
       return $totals;
+    }
+
+    $names = array();
+    foreach ( $shipping_methods as $item ) {
+      $names[] = $item === $delivery['shipping_item'] ? 'Omniva' : $item->get_name();
     }
 
     /* translators: %s: shipping provider name. */
@@ -206,36 +203,18 @@ REGEX;
       return;
     }
 
-    $shipping_item = null;
-    foreach ( $order->get_shipping_methods() as $item ) {
-      if ( $item->get_method_id() === 'omnivalt' ) {
-        $shipping_item = $item;
-        break;
-      }
-    }
-    if ( $shipping_item === null ) {
+    $delivery = self::get_delivery_method($order, $order->get_shipping_methods());
+    if ( $delivery === null ) {
       return;
     }
 
-    $configs = OmnivaLt_Core::get_configs();
-    $meta_keys = $configs['meta_keys'];
-    $method_id = $order->get_meta($meta_keys['method'], true);
-    if ( ! is_string($method_id) || $method_id === '' ) {
-      return;
-    }
-
-    $method_key = OmnivaLt_Omniva_Order::get_method_key_from_id($method_id);
-    $method = OmnivaLt_Method::find_by_key($configs['method_params'], $method_key);
-    if ( $method === false ) {
-      return;
-    }
-
+    $method = $delivery['method'];
     $country = $order->get_shipping_country() ?: $order->get_billing_country();
-    $label = $method['display_by_country'][$country]['front_title'] ?? $method['front_title'] ?? $shipping_item->get_name();
+    $label = $method['display_by_country'][$country]['front_title'] ?? $method['front_title'] ?? $delivery['shipping_item']->get_name();
     $details = '';
 
     if ( ! empty($method['terminals_type']) ) {
-      $terminal_id = $order->get_meta($meta_keys['terminal_id'], true);
+      $terminal_id = $order->get_meta($delivery['terminal_meta_key'], true);
       $terminal_name = false;
       if ( is_scalar($terminal_id) && (string) $terminal_id !== '' ) {
         if ( OmnivaLt_Picapac::is_terminal_id($terminal_id) ) {
@@ -251,9 +230,9 @@ REGEX;
     } else {
       $address = $order->get_address('shipping');
 
-      // Match the shipment API's billing fallback when no shipping location was supplied.
-      if ( trim($address['address_1'] ?? '') === '' && trim($address['address_2'] ?? '') === ''
-        && trim($address['city'] ?? '') === '' && trim($address['postcode'] ?? '') === ''
+      // The order data sent to the shipment API omits address_2.
+      if ( trim($address['address_1'] ?? '') === '' && trim($address['city'] ?? '') === ''
+        && trim($address['postcode'] ?? '') === ''
         && trim($address['country'] ?? '') === '' ) {
         $address = $order->get_address('billing');
       }
@@ -271,5 +250,36 @@ REGEX;
     echo '<p class="omnivalt-pdf-delivery" style="padding: 6px 0.375em 0;"><strong>'
       . esc_html__('Delivery method:', 'omnivalt') . ' ' . esc_html($label) . '</strong>'
       . wp_kses($details, array('br' => array())) . '</p>';
+  }
+
+  private static function get_delivery_method( $order, $shipping_methods )
+  {
+    foreach ( $shipping_methods as $shipping_item ) {
+      if ( $shipping_item->get_method_id() !== 'omnivalt' ) {
+        continue;
+      }
+
+      $configs = OmnivaLt_Core::get_configs();
+      $meta_keys = $configs['meta_keys'];
+      $method_id = $order->get_meta($meta_keys['method'], true);
+      if ( ! is_string($method_id) || $method_id === '' ) {
+        return null;
+      }
+
+      $method_key = OmnivaLt_Omniva_Order::get_method_key_from_id($method_id);
+      $method = OmnivaLt_Method::find_by_key($configs['method_params'], $method_key);
+      if ( $method === false && ! OmnivaLt_Method::is_omniva_international($method_key) ) {
+        return null;
+      }
+
+      // International rates use the saved item name and the delivery address.
+      return array(
+        'shipping_item' => $shipping_item,
+        'method' => $method ?: array(),
+        'terminal_meta_key' => $meta_keys['terminal_id'],
+      );
+    }
+
+    return null;
   }
 }

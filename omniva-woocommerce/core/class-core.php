@@ -481,7 +481,7 @@ class OmnivaLt_Core
     require_once $core_dir . 'admin/' . 'class-settings-page.php';
     require_once $core_dir . 'class-order.php';
     require_once $core_dir . 'class-omniva-order.php';
-    require_once OMNIVALT_DIR . 'compat/class-wpo-pdf-invoices.php';
+    require_once $core_dir . 'compat/class-wpo-pdf-invoices.php';
     require_once $core_dir . 'class-frontend.php';
     require_once $core_dir . 'class-statistics.php';
     require_once $core_dir . 'shipping-method/' . 'class-shipping-method-helper.php';
