@@ -188,7 +188,10 @@ class OmnivaLt_Cronjob
     
     $url = $location_params['source_url'];
     
-    $fp = fopen(OmnivaLt_Terminals::$_terminals_dir . "locations_new.json", "w");
+    $current_file = OmnivaLt_Terminals::$_terminals_dir . 'locations.json';
+    $new_file = OmnivaLt_Terminals::$_terminals_dir . 'locations_new.json';
+    // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- CURLOPT_FILE requires a writable local stream.
+    $fp = fopen($new_file, "w");
 
     $curl = curl_init();
     curl_setopt($curl, CURLOPT_URL, $url);
@@ -202,9 +205,11 @@ class OmnivaLt_Cronjob
     curl_close($curl);
     fclose($fp);
 
-    $new_data = file_get_contents(OmnivaLt_Terminals::$_terminals_dir . "locations_new.json");
-    if ( json_decode($new_data) ) {
-      rename(OmnivaLt_Terminals::$_terminals_dir . "locations_new.json", OmnivaLt_Terminals::$_terminals_dir . "locations.json");
+    // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Validate the local temporary file before publishing it.
+    $new_data = file_get_contents($new_file);
+    // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- The catalog is replaced by a single same-directory rename.
+    if ( json_decode($new_data) && rename($new_file, $current_file) ) {
+      OmnivaLt_Terminals::clear_terminals_file_cache();
       self::log('Locations updated.', false);
     } else {
       self::log('Failed.', false);
