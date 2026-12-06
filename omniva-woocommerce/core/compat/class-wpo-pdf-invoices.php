@@ -150,9 +150,10 @@ class OmnivaLt_Compat_Wpo_Pdf_Invoices
     /* translators: %s: shipping provider name. */
     $via = esc_html(sprintf(__('via %s', 'woocommerce'), implode(', ', array_unique($names))));
     $value = $totals['shipping']['value'];
-    if ( $value === $order->get_shipping_method() ) {
+    if ( $value === $order->get_shipping_method()
+      && (float) $order->get_shipping_total() === 0.0 && (float) $order->get_shipping_tax() === 0.0 ) {
       // WooCommerce uses the method name alone for zero-cost shipping.
-      $totals['shipping']['value'] = $via;
+      $totals['shipping']['value'] = esc_html__('Free', 'woocommerce') . ' ' . $via;
     } else {
       // Match the exact class token and keep the original element and its attributes.
       $pattern = <<<'REGEX'
@@ -221,6 +222,9 @@ REGEX;
           $label = OmnivaLt_Picapac::get_label();
         } else {
           $terminal_name = OmnivaLt_Terminals::get_terminal_name($terminal_id, true);
+          if ( $terminal_name === false || $terminal_name === '' ) {
+            $terminal_name = self::get_terminal_name_from_order_notes($order->get_id(), (string) $terminal_id);
+          }
         }
       }
 
@@ -250,6 +254,31 @@ REGEX;
     echo '<p class="omnivalt-pdf-delivery" style="padding: 6px 0.375em 0;"><strong>'
       . esc_html__('Delivery method:', 'omnivalt') . ' ' . esc_html($label) . '</strong>'
       . wp_kses($details, array('br' => array())) . '</p>';
+  }
+
+  private static function get_terminal_name_from_order_notes( $order_id, $terminal_id )
+  {
+    if ( $order_id <= 0 ) {
+      return false;
+    }
+
+    $notes = wc_get_order_notes(array(
+      'order_id' => $order_id,
+      'type' => 'internal',
+      'orderby' => 'id',
+      'order' => 'DESC',
+    ));
+
+    // The action text is translated. Catalog addresses include a country code, unlike lookup errors.
+    $pattern = '~\A<b>Omniva:</b> [^<\r\n]+? - ([^<\r\n]+, [A-Z]{2}) <i>\(ID: ' . preg_quote($terminal_id, '~') . '\)</i>\z~';
+    foreach ( $notes as $note ) {
+      $content = $note->content ?? null;
+      if ( is_string($content) && preg_match($pattern, $content, $matches) === 1 ) {
+        return $matches[1];
+      }
+    }
+
+    return false;
   }
 
   private static function get_delivery_method( $order, $shipping_methods )
