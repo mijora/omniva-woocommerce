@@ -1,8 +1,43 @@
 # Changelog
 
+## [1.21.0]
+### Added
+- added native WordPress plugin update support
+- added WooCommerce dependency declaration to the plugin metadata
+- added a dedicated Omniva Delivery admin menu with separate Settings and Shipments pages
+- added a redesigned, tabbed settings interface for shipping methods, delivery countries, prices, sender information, order fulfilment and design options, with country tabs, international-service controls, drag-and-drop method ordering, unsaved-change handling and responsive layouts
+- added a full-width parcel machines map for classic and block-based Cart and Checkout pages with location search, geolocation, postcode-based distance sorting, distance-origin display and postcode editing, change actions and loading, error and no-results states
+- added country-aware sender phone controls and a custom courier collection-window input in the admin settings
+- added compatibility with "WP Overnight PDF Invoices & Packing Slips" to show the Omniva delivery method and the selected parcel machine or courier delivery address on PDF invoices
+
+### Improved
+- improved initial setup by selecting the default API account country from the site locale
+- improved the manifest administration page with responsive order details, mobile filters, clearer bulk actions that reflect which selected orders already have address cards, and courier controls
+- improved the Blocks Checkout parcel machine selector to restore the selected parcel machine, place it below the active shipping rate and prevent conflicting rate changes while it is updating
+- improved address card and manifest PDFs to open in a new browser tab instead of being downloaded
+- improved courier call requests to use the shop mobile number and fall back to the shop phone number
+- improved address card generation: the generate and regenerate actions are now disabled with a hint when the shop name, city, postcode or mobile number is missing, instead of returning an API error, while existing address cards can still be printed
+- improved Blocks Checkout by validating the selected parcel machine against the available parcel machines for the shipping country and method
+- improved the settings and manifest pages to stay usable through server-rendered fallbacks when their enhancement scripts fail to load
+- improved parcel machine lookups by reading and decoding the location catalog once per request and refreshing the cached data after a successful catalog update
+- changed additional Omniva services to save immediately when their checkbox is changed in the WooCommerce order editor. The order Update action and integrations posting legacy `omnivalt_<service>` form fields no longer save these selections.
+
+### Fixed
+- fixed missing authorization, nonce, request-method and input validation on address card, manifest and courier call actions, and added nonce and input validation to courier-call removal and parcel machine selection AJAX requests
+- fixed sender phone and courier collection-window validation so invalid values do not overwrite previously saved settings
+- fixed potential Blocks Checkout failures when the WooCommerce session was not initialized during Store API requests
+- fixed Blocks Checkout orders sometimes saving a stale shipping rate or a parcel machine left over from a previously selected shipping method
+- fixed an infinite shipping method update loop on the Cart page with themes that reload the cart after a shipping method change
+- fixed order updates overwriting cash-on-delivery settings. For new orders, cash on delivery follows the payment method until an administrator changes the service. Existing saved values are preserved. If cash on delivery was incorrectly switched off before the update, re-enable it in the order editor.
+- fixed the scheduled parcel machine location update reporting success when it could not replace the catalog file
+
+### Updated
+- updated terminal-mapping library to v2.0.0
+- updated the plugin name and terminology (Omniva shipping → Omniva Delivery, terminal → parcel machine, labels → address cards, delivery location → delivery point, pickup → courier collection) and refreshed LT, LV and EE translations
+
 ## [1.20.15]
 ### Fixed
-- fixed parcel terminal loading on the block-based Checkout page after upgrading to WooCommerce 11.1.0
+- fixed parcel machine loading on the block-based Checkout page after upgrading to WooCommerce 11.1.0
 
 ## [1.20.14]
 ### Added
