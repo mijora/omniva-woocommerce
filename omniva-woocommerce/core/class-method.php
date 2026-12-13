@@ -10,7 +10,12 @@ class OmnivaLt_Method
 
     public static function get_by_key( $key, $match_by_name = false )
     {
-        foreach ( self::get_all() as $method_name => $method ) {
+        return self::find_by_key(self::get_all(), $key, $match_by_name);
+    }
+
+    public static function find_by_key( $methods, $key, $match_by_name = false )
+    {
+        foreach ( $methods as $method_name => $method ) {
             if ( $key == $method['key'] ) {
                 return $method;
             }

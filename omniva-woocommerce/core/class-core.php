@@ -499,6 +499,7 @@ class OmnivaLt_Core
     require_once $core_dir . 'admin/' . 'class-settings-page.php';
     require_once $core_dir . 'class-order.php';
     require_once $core_dir . 'class-omniva-order.php';
+    require_once $core_dir . 'compat/class-wpo-pdf-invoices.php';
     require_once $core_dir . 'class-frontend.php';
     require_once $core_dir . 'class-statistics.php';
     require_once $core_dir . 'shipping-method/' . 'class-shipping-method-helper.php';
@@ -586,6 +587,7 @@ class OmnivaLt_Core
     add_action('wp_ajax_omnivalt_dismiss_whats_new', array('OmnivaLt_Admin_Whats_New', 'dismiss'));
     add_action('woocommerce_delete_order', array('OmnivaLt_Tracking_Sync', 'delete_order'));
     add_action('deleted_post', array('OmnivaLt_Tracking_Sync', 'delete_legacy_order'), 10, 2);
+    OmnivaLt_Compat_Wpo_Pdf_Invoices::register_hooks();
     add_action('wp_enqueue_scripts', array('OmnivaLt_Core', 'load_front_scripts'), 99);
     add_action('omniva_admin_manifest_head', array('OmnivaLt_Manifest', 'load_admin_scripts'));
     add_action('admin_enqueue_scripts', array('OmnivaLt_Core', 'load_admin_global_scripts'));

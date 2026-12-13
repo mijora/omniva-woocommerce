@@ -2,6 +2,7 @@
 class OmnivaLt_Terminals
 {
   public static $_terminals_dir = OMNIVALT_DIR . 'var/locations/';
+  private static $terminals_file_cache = array();
 
   public static function add_terminal_to_session()
   {
@@ -441,11 +442,20 @@ class OmnivaLt_Terminals
     die();
   }
 
+  public static function clear_terminals_file_cache()
+  {
+    self::$terminals_file_cache = array();
+  }
+
   private static function read_terminals_file()
   {
+    $terminals_path = self::$_terminals_dir . 'locations.json';
+    if ( isset(self::$terminals_file_cache[$terminals_path]) ) {
+      return self::$terminals_file_cache[$terminals_path];
+    }
+
     OmnivaLt_Core::add_required_directories();
 
-    $terminals_path = self::$_terminals_dir . 'locations.json';
     if ( ! is_readable($terminals_path) ) {
       return array();
     }
@@ -457,8 +467,13 @@ class OmnivaLt_Terminals
     }
 
     $terminals = json_decode($terminals_json, true);
+    if ( ! is_array($terminals) ) {
+      return array();
+    }
 
-    return is_array($terminals) ? $terminals : array();
+    self::$terminals_file_cache[$terminals_path] = $terminals;
+
+    return $terminals;
   }
 
   private static function generate_terminals_json( $term = "", $country = "ALL", $get_list = 'terminal' )
