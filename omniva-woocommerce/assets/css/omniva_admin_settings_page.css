@@ -666,6 +666,16 @@ body[class*='_page_omnivalt-settings'].omnivalt-settings-sidebar-open {
   letter-spacing: 0;
 }
 
+#omnivalt-settings-root .omnivalt-label-status-overridden:not(.hidden) {
+  display: block;
+  margin-top: 6px;
+  color: #b32d2e;
+}
+
+#omnivalt-settings-root .omnivalt-label-status-overridden.hidden {
+  display: none;
+}
+
 #omnivalt-settings-root
   .woocommerce
   table.form-table.omniva-settings

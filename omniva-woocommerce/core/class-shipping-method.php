@@ -492,12 +492,17 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'description' => __('Custom email subject (this field value not translating into other languages).', 'omnivalt'),
         'placeholder' => __('Your order shipment has been registered', 'omnivalt')
       );
+      $registered_rule_active = null !== OmnivaLt_Tracking_Automations::registered_status_rule(OmnivaLt_Core::get_settings());
       $fields['status_created_label'] = array(
         'title' => __('Change Order status when a address card is created', 'omnivalt'),
         'type' => 'select',
         'options' => array_merge(['' => '- ' . __('Do not change', 'omnivalt') . ' -'], $order_status_options),
         'default' => '',
-        'description' => __('The order status will be changed to selected when the shipment address card is generated.', 'omnivalt')
+        'description' => __('The order status will be changed to selected when the shipment address card is generated.', 'omnivalt') . ' <span role="status" class="omnivalt-label-status-overridden' . ($registered_rule_active ? '' : ' hidden') . '">' . sprintf(
+          /* translators: %s: The Registered shipment tracking status. */
+          esc_html__('The %s tracking rule takes priority over this setting.', 'omnivalt'),
+          esc_html__('Registered', 'omnivalt')
+        ) . '</span>'
       );
       $fields['send_email_on_arrive'] = array(
         'title' => __('Send email on shipment arrive', 'omnivalt'),

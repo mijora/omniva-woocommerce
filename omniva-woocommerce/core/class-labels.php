@@ -231,9 +231,10 @@ class OmnivaLt_Labels
     if ( isset($status['status']) && $status['status'] === true ) {
       $barcodes = $status['barcodes'];
       $saved = OmnivaLt_Omniva_Order::set_barcodes($order->id, $barcodes);
+      $use_registered_rule = null !== OmnivaLt_Tracking_Automations::registered_status_rule(OmnivaLt_Core::get_settings());
       try {
         if ( $saved ) {
-          OmnivaLt_Tracking_Sync::registered($order->id, $barcodes);
+          OmnivaLt_Tracking_Sync::registered($order->id, $barcodes, $use_registered_rule);
         }
       } catch ( \Throwable $e ) {
         // A tracking queue failure cannot undo the shipment registration.
@@ -241,7 +242,7 @@ class OmnivaLt_Labels
       OmnivaLt_Wc_Order::add_note($order->id, '<b>Omniva:</b> ' . __('Registered address cards', 'omnivalt') . ":\n" . implode(', ', $barcodes));
 
       $change_order_status = (isset($this->omnivalt_settings['status_created_label'])) ? $this->omnivalt_settings['status_created_label'] : '';
-      if ( ! empty($change_order_status) ) {
+      if ( ! $use_registered_rule && ! empty($change_order_status) ) {
         OmnivaLt_Wc_Order::update_status($order->id, $change_order_status, '<b>Omniva:</b>');
       }
 

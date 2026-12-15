@@ -339,6 +339,23 @@ jQuery(function($) {
       if ($trackingAutomation.length) {
         toggleRows($trackingAutomation, '.omniva_tracking_auto', { settingsGroup: true });
       }
+      refreshLabelStatusNotice();
+    }
+
+    function refreshLabelStatusNotice() {
+      var $trackingAutomation = $root.find('#woocommerce_omnivalt_tracking_auto_status_enabled');
+      var $ruleRows = $root.find('[data-tracking-rule-rows]');
+      if (!$trackingAutomation.length || !$ruleRows.length) {
+        return;
+      }
+
+      var hasRegisteredRule = $ruleRows.children('[data-tracking-rule-row]').filter(function() {
+        var $row = $(this);
+        return $row.find('select[data-rule-field="shipment_status"]').val() === 'registered' &&
+          Boolean($row.find('select[data-rule-field="target"]').val());
+      }).length > 0;
+
+      $root.find('.omnivalt-label-status-overridden').toggleClass('hidden', !$trackingAutomation.is(':checked') || !hasRegisteredRule);
     }
 
     function initializeTrackingRuleBuilders() {
@@ -393,6 +410,7 @@ jQuery(function($) {
           });
 
           $addButton.prop('disabled', hasIncompleteRule || Object.keys(usedStatuses).length >= totalStatuses);
+          refreshLabelStatusNotice();
         }
 
         function getNextRowIndex() {

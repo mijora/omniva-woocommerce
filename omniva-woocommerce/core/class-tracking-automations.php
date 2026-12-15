@@ -34,6 +34,15 @@ class OmnivaLt_Tracking_Automations
     return $rules;
   }
 
+  public static function registered_status_rule( $settings )
+  {
+    if ( ! is_array($settings) || 'yes' !== ($settings['tracking_auto_status_enabled'] ?? null) ) {
+      return null;
+    }
+    $rules = self::normalize_rules($settings['tracking_status_rules'] ?? array());
+    return '' === $rules['registered']['target'] ? null : $rules['registered'];
+  }
+
   public static function normalize_rules( $value )
   {
     if ( is_string($value) ) {
@@ -155,7 +164,7 @@ class OmnivaLt_Tracking_Automations
     return true;
   }
 
-  public static function process_pending_status_actions( $storage, $account_id, &$sync )
+  public static function process_pending_status_actions( $storage, $account_id, &$sync, ?int $registration_order_id = null, array $registration_barcodes = array() )
   {
     if ( ! $storage instanceof OmnivaLt_Tracking_Storage || ! is_string($account_id) || ! is_array($sync) ) {
       return false;
@@ -166,20 +175,32 @@ class OmnivaLt_Tracking_Automations
 
     $settings = OmnivaLt_Core::get_settings();
     $auto_enabled = is_array($settings) && isset($settings['tracking_auto_status_enabled']) && 'yes' === $settings['tracking_auto_status_enabled'];
+    $registered_rule = self::registered_status_rule($settings);
     $order_statuses = OmnivaLt_Wc_Order::get_all_statuses();
     $tracking_labels = OmnivaLt_Tracking_Sync::status_labels();
     $now = time();
     $updates = array();
+    $registration_outcomes = array();
+    $registration_failures = array();
     $available = true;
 
     foreach ( $sync[self::ACTIONS_KEY] as $action_key => $action ) {
       if ( ! is_array($action) || ! empty($action['status_done']) || empty($action['status_action']) || ! is_array($action['status_action']) ) {
         continue;
       }
+      if ( null !== $registration_order_id && (
+        $registration_order_id !== (int) ($action['order_id'] ?? 0)
+        || ! in_array($action['barcode'] ?? null, $registration_barcodes, true)
+        || ! self::is_local_registered_action($action)
+      ) ) {
+        continue;
+      }
       if ( isset($action['status_retry_at']) && (int) $action['status_retry_at'] > $now ) {
         continue;
       }
-      $outcome = $auto_enabled ? self::run_status_action($storage, $account_id, $action, $order_statuses, $tracking_labels) : 'done';
+      $outcome = $auto_enabled ? self::run_status_action(
+        $storage, $account_id, $action, $order_statuses, $tracking_labels, $registered_rule, $registration_outcomes
+      ) : 'done';
       if ( false === $outcome ) {
         // Tracking or order storage is unavailable; keep the progress made before this action.
         $available = false;
@@ -188,22 +209,33 @@ class OmnivaLt_Tracking_Automations
       if ( 'done' === $outcome ) {
         $updates[$action_key] = array('status_done' => true);
       } elseif ( 'retry' === $outcome ) {
-        $updates[$action_key] = self::status_retry_update($action, $order_statuses, $now);
+        $updates[$action_key] = self::status_retry_update($action, $now);
+        if ( ! empty($updates[$action_key]['status_done']) ) {
+          if ( self::is_local_registered_action($action) ) {
+            $registration_failures[(int) $action['order_id']] = $action;
+          } else {
+            self::add_status_failure_note($action, $order_statuses);
+          }
+        }
       }
     }
 
     if ( ! empty($updates) ) {
+      $failure_notes = self::prepare_registration_failure_notes($sync[self::ACTIONS_KEY], $registration_failures, $updates);
       $state = self::apply_action_updates($account_id, $updates);
       if ( false === $state ) {
         return false;
       }
       $sync = $state;
+      foreach ( $failure_notes as $action ) {
+        self::add_status_failure_note($action, $order_statuses);
+      }
     }
     return $available;
   }
 
   /** @return string|false done, retry, or wait; false when tracking or order storage is unavailable. */
-  private static function run_status_action( $storage, $account_id, $action, $order_statuses, $tracking_labels )
+  private static function run_status_action( $storage, $account_id, $action, $order_statuses, $tracking_labels, $registered_rule, &$registration_outcomes )
   {
     global $wpdb;
     $order_id = isset($action['order_id']) ? (int) $action['order_id'] : 0;
@@ -217,17 +249,36 @@ class OmnivaLt_Tracking_Automations
       || ! isset($tracking_labels[$source]) || ! isset($order_statuses[$target]) || ! in_array($scope, array('any', 'all'), true) ) {
       return 'done';
     }
+    // A queued Registered action must still match the rule that takes priority over the label setting.
+    if ( 'registered' === $source && array('target' => $target, 'scope' => $scope) !== $registered_rule ) {
+      return 'done';
+    }
 
     $barcodes = $storage->order_barcodes($order_id);
     if ( false === $barcodes ) {
       return false;
     }
-    if ( empty($barcodes) ) {
+    $local_registration = 'registered' === $source && 0 === strpos($event_id, 'local-');
+    if ( $local_registration ) {
+      // Regeneration replaces the order metadata before the tracking index can be reconciled.
+      $current_barcodes = array_map(array('OmnivaLt_Tracking_Storage', 'normalize_barcode'), (array) OmnivaLt_Omniva_Order::get_barcodes($order_id));
+      if ( '' !== $wpdb->last_error ) {
+        return false;
+      }
+      if ( ! in_array($barcode, $current_barcodes, true) ) {
+        return 'done';
+      }
+      if ( in_array(false, $current_barcodes, true) || array_diff($current_barcodes, $barcodes) ) {
+        return 'wait';
+      }
+      $barcodes = $current_barcodes;
+    } elseif ( empty($barcodes) ) {
       return 'done';
     }
 
     $all_match = true;
     $any_match = false;
+    $missing_state = false;
     $trigger_barcode_linked = false;
     $trigger_transition_committed = false;
     $trigger_event_code = null;
@@ -249,6 +300,7 @@ class OmnivaLt_Tracking_Automations
         }
       }
       $current_tracking_status = null === $row ? '' : (string) $row['shipment_status'];
+      $missing_state = $missing_state || null === $row;
       $matches = $current_tracking_status === $source;
       $any_match = $any_match || $matches;
       $all_match = $all_match && $matches;
@@ -269,7 +321,10 @@ class OmnivaLt_Tracking_Automations
 
     $condition_met = 'all' === $scope ? $all_match : $any_match;
     if ( ! $condition_met ) {
-      return 'done';
+      return $local_registration && $missing_state ? 'wait' : 'done';
+    }
+    if ( $local_registration && isset($registration_outcomes[$order_id]) ) {
+      return $registration_outcomes[$order_id];
     }
 
     $target_slug = 0 === strpos($target, 'wc-') ? substr($target, 3) : $target;
@@ -286,15 +341,24 @@ class OmnivaLt_Tracking_Automations
       return '' !== $wpdb->last_error ? false : 'done';
     }
     // A different status after a successful update was set by another actor and is respected.
-    return 'failed' === $result ? 'retry' : 'done';
+    $outcome = 'failed' === $result ? 'retry' : 'done';
+    if ( $local_registration ) {
+      $registration_outcomes[$order_id] = $outcome;
+    }
+    return $outcome;
   }
 
-  private static function status_retry_update( $action, $order_statuses, $now )
+  private static function status_retry_update( $action, $now )
   {
     $attempts = max(0, (int) ($action['status_attempts'] ?? 0)) + 1;
     if ( isset(self::STATUS_RETRY_DELAYS[$attempts - 1]) ) {
       return array('status_attempts' => $attempts, 'status_retry_at' => $now + self::STATUS_RETRY_DELAYS[$attempts - 1]);
     }
+    return array('status_done' => true, 'status_attempts' => $attempts);
+  }
+
+  private static function add_status_failure_note( $action, $order_statuses )
+  {
     $order_id = isset($action['order_id']) ? (int) $action['order_id'] : 0;
     $target = isset($action['status_action']['target']) && is_string($action['status_action']['target']) ? sanitize_key($action['status_action']['target']) : '';
     if ( $order_id > 0 && isset($order_statuses[$target]) ) {
@@ -303,7 +367,33 @@ class OmnivaLt_Tracking_Automations
         wp_strip_all_tags($order_statuses[$target])
       ));
     }
-    return array('status_done' => true, 'status_attempts' => $attempts);
+  }
+
+  private static function is_local_registered_action( $action )
+  {
+    $event_id = $action['event_id'] ?? null;
+    return 'registered' === ($action['status_action']['source'] ?? null) && is_string($event_id) && 0 === strpos($event_id, 'local-');
+  }
+
+  private static function prepare_registration_failure_notes( $actions, $failures, &$updates )
+  {
+    if ( empty($failures) ) {
+      return array();
+    }
+    $noted = array();
+    foreach ( $actions as $action_key => $action ) {
+      $order_id = is_array($action) ? (int) ($action['order_id'] ?? 0) : 0;
+      if ( ! isset($failures[$order_id]) || ! self::is_local_registered_action($action)
+        || $action['status_action'] !== $failures[$order_id]['status_action'] ) {
+        continue;
+      }
+      if ( ! empty($action['status_failure_noted']) ) {
+        $noted[$order_id] = true;
+      }
+      // Keep other barcode actions eligible to retry if the first barcode is replaced or unlinked.
+      $updates[$action_key]['status_failure_noted'] = true;
+    }
+    return array_diff_key($failures, $noted);
   }
 
   /** Merge per-action changes into the latest stored queue; actions removed meanwhile stay removed. */

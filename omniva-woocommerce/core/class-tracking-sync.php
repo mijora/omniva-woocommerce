@@ -253,14 +253,12 @@ class OmnivaLt_Tracking_Sync
 
   public static function run( $manual = false )
   {
-    global $wpdb;
     $account = self::account();
     if ( ! $account || ! self::links_ready() ) {
       return false;
     }
-    $lock = 'omnivalt-tracking-' . substr(hash('sha256', $wpdb->prefix . $account['id']), 0, 32);
     $acquired = null;
-    $completed = self::storage()->with_lock($lock, 0, function() use ($account, $manual) {
+    $completed = self::with_sync_lock($account['id'], function() use ($account, $manual) {
       try {
         if ( true === $manual ) {
           $throttled = false;
@@ -293,6 +291,13 @@ class OmnivaLt_Tracking_Sync
       self::schedule(time() + 60, false);
     }
     return $completed;
+  }
+
+  private static function with_sync_lock( $account_id, $operation, &$acquired = null )
+  {
+    global $wpdb;
+    $lock = 'omnivalt-tracking-' . substr(hash('sha256', $wpdb->prefix . $account_id), 0, 32);
+    return self::storage()->with_lock($lock, 0, $operation, $acquired);
   }
 
   public static function deactivate()
@@ -652,28 +657,37 @@ class OmnivaLt_Tracking_Sync
     );
   }
 
-  public static function registered( $order_id, $barcodes )
+  public static function registered( $order_id, $barcodes, $apply_status = false )
   {
     $account = self::account();
     $order_id = (int) $order_id;
     if ( ! $account || $order_id < 1 || ! is_array($barcodes) || empty($barcodes) ) {
       return;
     }
-    $registration_dates = array_fill_keys(
-      array_filter(array_map(array('OmnivaLt_Tracking_Storage', 'normalize_barcode'), $barcodes), 'is_string'),
-      gmdate('Y-m-d\TH:i:s\Z')
-    );
+    $barcodes = array_filter(array_map(array('OmnivaLt_Tracking_Storage', 'normalize_barcode'), $barcodes), 'is_string');
+    $registration_dates = array_fill_keys($barcodes, gmdate('Y-m-d\TH:i:s\Z'));
+    $restored = false;
     try {
-      if ( self::with_order_lock($order_id, function() use ($account, $order_id, $registration_dates) {
+      $restored = self::with_order_lock($order_id, function() use ($account, $order_id, $registration_dates) {
         return self::restore_order_links($account, $order_id, $registration_dates);
-      }) ) {
-        return;
-      }
+      });
     } catch ( \Throwable $e ) {
       // The order metadata is already saved. Retry its index operation separately.
     }
-    if ( ! self::schedule_order_retry($order_id, 0) ) {
-      throw new \RuntimeException('Tracking order recovery could not be scheduled.');
+    if ( ! $restored ) {
+      if ( ! self::schedule_order_retry($order_id, 0) ) {
+        throw new \RuntimeException('Tracking order recovery could not be scheduled.');
+      }
+      return;
+    }
+    if ( $apply_status && ! empty($barcodes) ) {
+      // Take the sync lock after releasing the link lock. A busy sync can drain the durable queue.
+      self::with_sync_lock($account['id'], function() use ($account, $order_id, $barcodes) {
+        $sync = self::read_state($account['id']);
+        return OmnivaLt_Tracking_Automations::process_pending_status_actions(
+          self::storage(), $account['id'], $sync, $order_id, $barcodes
+        );
+      });
     }
   }
 
@@ -780,6 +794,10 @@ class OmnivaLt_Tracking_Sync
         continue;
       }
       $row = $storage->read($account, $barcode);
+      if ( false === $row ) {
+        $all_linked = false;
+        continue;
+      }
       if ( null === $row ) {
         $state = array('registered_locally' => true, 'shipment_status' => 'registered', 'events' => array());
         if ( isset($registration_dates[$barcode]) ) {
@@ -802,8 +820,8 @@ class OmnivaLt_Tracking_Sync
         }
       }
       $pending = $storage->pending($account, $barcode);
-      if ( is_array($pending) && ! empty($pending) ) {
-        self::merge_stored_history($storage, $account, $barcode, $pending);
+      if ( false === $pending || (! empty($pending) && true !== self::merge_stored_history($storage, $account, $barcode, $pending)) ) {
+        $all_linked = false;
       }
     }
     return $all_linked && (empty($previous_barcodes) || $storage->unlink_replaced_barcodes($order_id, $previous_barcodes, $barcodes));
