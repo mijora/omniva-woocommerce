@@ -1091,6 +1091,7 @@ class OmnivaLt_Tracking_Sync
 
   private static function reduce_event( $state, $code )
   {
+    $status = $state['shipment_status'] ?? '';
     if ( ! isset($state['warnings']) || ! is_array($state['warnings']) ) {
       $state['warnings'] = array();
     }
@@ -1100,17 +1101,29 @@ class OmnivaLt_Tracking_Sync
     }
 
     if ( in_array($code, array('TRT_SHIPMENT_RETURN', 'TRT_SHIPMENT_RETURNED_BY_CUSTOMER'), true) ) {
+      if ( empty($state['returning']) ) {
+        $restorable_statuses = array('registered', 'processing', 'parcel_machine', 'post_office', 'pickup', 'delivered');
+        $state['status_before_return'] = in_array($status, $restorable_statuses, true) ? $status : 'processing';
+      }
       $state['returning'] = true;
-      $state['shipment_status'] = 'TRT_SHIPMENT_RETURNED_BY_CUSTOMER' === $code ? 'returned' : 'returning';
+      $state['shipment_status'] = 'returning';
       $state['warnings'] = array();
     } elseif ( in_array($code, array('TRT_SHIPMENT_DELIVERED', 'TRT_SHIPMENT_EMI'), true) ) {
-      $state['shipment_status'] = ! empty($state['returning']) ? 'returned' : 'delivered';
+      // Multiple delivery scans can confirm the same completed return.
+      $state['shipment_status'] = ! empty($state['returning']) || 'returned' === $status ? 'returned' : 'delivered';
+      unset($state['returning'], $state['status_before_return']);
       $state['warnings'] = array();
-    } elseif ( in_array($code, array('TRT_SHIPMENT_CANCELLED', 'TRT_SHIPMENT_RETURN_CANCELLED'), true) ) {
-      if ( 'TRT_SHIPMENT_RETURN_CANCELLED' === $code ) {
-        unset($state['returning']);
+    } elseif ( 'TRT_SHIPMENT_RETURN_CANCELLED' === $code ) {
+      if ( ! empty($state['returning']) ) {
+        $state['shipment_status'] = $state['status_before_return'] ?? 'processing';
+        unset($state['returning'], $state['status_before_return']);
+        $state['warnings'] = array();
+      } elseif ( '' === $status ) {
+        $state['shipment_status'] = 'processing';
       }
+    } elseif ( 'TRT_SHIPMENT_CANCELLED' === $code ) {
       $state['shipment_status'] = 'cancelled';
+      unset($state['returning'], $state['status_before_return']);
       $state['warnings'] = array();
     } elseif ( 'TRT_SHIPMENT_MOVEMENT_STOPPED' === $code ) {
       if ( empty($state['shipment_status']) ) { $state['shipment_status'] = 'processing'; }
@@ -1120,8 +1133,8 @@ class OmnivaLt_Tracking_Sync
     } elseif ( 'TRT_SHIPMENT_MISSING_IN_PM' === $code ) {
       if ( empty($state['shipment_status']) ) { $state['shipment_status'] = 'processing'; }
       $state['warnings']['missing'] = true;
-    } elseif ( ! empty($state['returning']) ) {
-      // Informational and movement events do not undo the return journey.
+    } elseif ( ! empty($state['returning']) || 'returned' === $status ) {
+      // Later movement scans do not undo an active or completed return.
     } elseif ( 'TRT_SHIPMENT_REGISTERED' === $code ) {
       $state['shipment_status'] = 'registered';
     } elseif ( 'TRT_SHIPMENT_STORED_IN_PM' === $code ) {

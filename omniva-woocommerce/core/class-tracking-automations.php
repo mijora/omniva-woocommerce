@@ -230,6 +230,7 @@ class OmnivaLt_Tracking_Automations
     $any_match = false;
     $trigger_barcode_linked = false;
     $trigger_transition_committed = false;
+    $trigger_event_code = null;
     foreach ( $barcodes as $linked_barcode ) {
       $linked_barcode = OmnivaLt_Tracking_Storage::normalize_barcode($linked_barcode);
       if ( false === $linked_barcode ) {
@@ -244,7 +245,7 @@ class OmnivaLt_Tracking_Automations
       if ( $linked_barcode === $barcode ) {
         $trigger_barcode_linked = true;
         if ( is_array($row) ) {
-          $trigger_transition_committed = self::transition_is_committed($row['state'] ?? array(), $event_id);
+          $trigger_transition_committed = self::transition_is_committed($row['state'] ?? array(), $event_id, $trigger_event_code);
         }
       }
       $current_tracking_status = null === $row ? '' : (string) $row['shipment_status'];
@@ -259,6 +260,11 @@ class OmnivaLt_Tracking_Automations
     if ( ! $trigger_transition_committed ) {
       // The action is queued before the state write so a failed write can be retried safely.
       return 'wait';
+    }
+    // Discard actions created under the old return-event mapping before they can change an order.
+    if ( ('cancelled' === $source && 'TRT_SHIPMENT_RETURN_CANCELLED' === $trigger_event_code)
+      || ('returned' === $source && 'TRT_SHIPMENT_RETURNED_BY_CUSTOMER' === $trigger_event_code) ) {
+      return 'done';
     }
 
     $condition_met = 'all' === $scope ? $all_match : $any_match;
@@ -320,7 +326,7 @@ class OmnivaLt_Tracking_Automations
       || 1 === preg_match('/^local-[a-f0-9]{32}$/D', $event_id));
   }
 
-  private static function transition_is_committed( $state, $event_id )
+  private static function transition_is_committed( $state, $event_id, &$event_code = null )
   {
     if ( ! is_array($state) || ! self::is_transition_event_id($event_id) ) {
       return false;
@@ -333,6 +339,7 @@ class OmnivaLt_Tracking_Automations
     }
     foreach ( $state['events'] as $event ) {
       if ( is_array($event) && isset($event['event_id']) && is_string($event['event_id']) && $event['event_id'] === $event_id ) {
+        $event_code = $event['event_code'] ?? null;
         return true;
       }
     }
