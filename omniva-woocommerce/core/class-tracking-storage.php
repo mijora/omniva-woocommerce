@@ -55,15 +55,28 @@ class OmnivaLt_Tracking_Storage
     return $this->exists();
   }
 
-  public function exists()
+  public function exists( $include_pending = true )
   {
-    foreach ( array($this->states_table, $this->links_table, $this->pending_table) as $table ) {
-      $found = $this->db->get_var($this->db->prepare('SHOW TABLES LIKE %s', $this->db->esc_like($table)));
-      if ( $found !== $table ) {
+    $tables = array($this->states_table, $this->links_table);
+    if ( $include_pending ) {
+      $tables[] = $this->pending_table;
+    }
+    foreach ( $tables as $table ) {
+      if ( ! $this->table_exists($table) ) {
         return false;
       }
     }
     return true;
+  }
+
+  public function links_exist()
+  {
+    return $this->table_exists($this->links_table);
+  }
+
+  private function table_exists( $table )
+  {
+    return $table === $this->db->get_var($this->db->prepare('SHOW TABLES LIKE %s', $this->db->esc_like($table)));
   }
 
   public function save_pending( $account, $event )
@@ -396,6 +409,8 @@ class OmnivaLt_Tracking_Storage
     $order_id = self::sql_identifier($hpos ? 'id' : 'ID');
     $meta_id = self::sql_identifier($hpos ? 'id' : 'meta_id');
     $meta_order_id = self::sql_identifier($hpos ? 'order_id' : 'post_id');
+    // Both exact matches use the barcode already validated and normalized by link().
+    $barcode_meta = 'UPPER(CONVERT(m.meta_value USING ascii))';
 
     // Match the barcode in a value position and check the serialized array's entry count.
     $string_token = 'S:[0-9]+:"([^"]|"+[^";])*"*";';
@@ -407,7 +422,7 @@ class OmnivaLt_Tracking_Storage
     // Bound the declared count by the shortest entry and group repeats for older regex engines.
     $entry_count = "LEAST(SUBSTRING_INDEX(SUBSTRING_INDEX(m.meta_value, ':', 2), ':', -1), 1 + LENGTH(m.meta_value) DIV 11)";
     return $this->db->prepare(
-      // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Identifiers are quoted above and entry_count is a fixed SQL expression.
+      // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Identifiers are quoted above and barcode_meta and entry_count are fixed SQL expressions.
       " AND EXISTS (
         SELECT 1 FROM {$links_table} l
         JOIN {$states_table} s ON s.barcode = l.barcode
@@ -424,14 +439,19 @@ class OmnivaLt_Tracking_Storage
               ORDER BY CHAR_LENGTH(p.last_event_id) DESC, CAST(p.last_event_id AS BINARY) DESC, p.account LIMIT 1
             )
           ))
-          AND (CAST(UPPER(CONVERT(m.meta_value USING ascii)) AS BINARY) = CAST(l.barcode AS BINARY)
-            OR CASE WHEN UPPER(CONVERT(m.meta_value USING ascii)) REGEXP CONCAT(
+          AND CASE
+            WHEN CAST({$barcode_meta} AS BINARY) = CAST(l.barcode AS BINARY) THEN 1
+            WHEN CAST({$barcode_meta} AS BINARY) = CAST(
+              CONCAT('A:1:{I:0;S:', LENGTH(l.barcode), ':', CHAR(34), l.barcode, CHAR(34), ';}') AS BINARY
+            ) THEN 1
+            WHEN {$barcode_meta} REGEXP CONCAT(
                 %s, LENGTH(l.barcode), ':', CHAR(34),
                 CASE WHEN l.barcode REGEXP '^[A-Z0-9-]{1,64}$' THEN l.barcode END,
                 CHAR(34), ';', %s)
-              THEN UPPER(CONVERT(m.meta_value USING ascii)) REGEXP CONCAT(
+              THEN {$barcode_meta} REGEXP CONCAT(
                 %s, REPEAT(%s, ({$entry_count}) DIV 255), %s, '{', MOD({$entry_count}, 255), '}[}]$')
-              END)
+            ELSE 0
+          END
       )",
       $meta_key, $status, $account, $account,
       $barcode_prefix, $barcode_suffix, $array_prefix, $entry . '{255}', $entry

@@ -661,26 +661,13 @@ class OmnivaLt_Tracking_Sync
   {
     $account = self::account();
     $order_id = (int) $order_id;
-    if ( ! $account || $order_id < 1 || ! is_array($barcodes) || empty($barcodes) ) {
+    if ( $order_id < 1 || ! is_array($barcodes) || empty($barcodes) ) {
       return;
     }
     $barcodes = array_filter(array_map(array('OmnivaLt_Tracking_Storage', 'normalize_barcode'), $barcodes), 'is_string');
-    $registration_dates = array_fill_keys($barcodes, gmdate('Y-m-d\TH:i:s\Z'));
-    $restored = false;
-    try {
-      $restored = self::with_order_lock($order_id, function() use ($account, $order_id, $registration_dates) {
-        return self::restore_order_links($account, $order_id, $registration_dates);
-      });
-    } catch ( \Throwable $e ) {
-      // The order metadata is already saved. Retry its index operation separately.
-    }
-    if ( ! $restored ) {
-      if ( ! self::schedule_order_retry($order_id, 0) ) {
-        throw new \RuntimeException('Tracking order recovery could not be scheduled.');
-      }
-      return;
-    }
-    if ( $apply_status && ! empty($barcodes) ) {
+    $registration_dates = $account ? array_fill_keys($barcodes, gmdate('Y-m-d\TH:i:s\Z')) : array();
+    $restored = self::refresh_order_links($order_id, $account, $registration_dates);
+    if ( $restored && $account && $apply_status && ! empty($barcodes) ) {
       // Take the sync lock after releasing the link lock. A busy sync can drain the durable queue.
       self::with_sync_lock($account['id'], function() use ($account, $order_id, $barcodes) {
         $sync = self::read_state($account['id']);
@@ -691,14 +678,49 @@ class OmnivaLt_Tracking_Sync
     }
   }
 
-  public static function retry_order_links( $order_id, $attempt, $deleted = false, $wp_cron = false )
+  public static function reconcile_order_barcodes( $order_id )
+  {
+    $order_id = (int) $order_id;
+    if ( $order_id > 0 ) {
+      self::refresh_order_links($order_id, self::account());
+    }
+  }
+
+  private static function refresh_order_links( $order_id, $account, $registration_dates = array() )
+  {
+    $restored = false;
+    try {
+      $restored = self::with_order_lock($order_id, function() use ($account, $order_id, $registration_dates) {
+        return self::restore_order_links($account, $order_id, $registration_dates);
+      });
+    } catch ( \Throwable $e ) {
+      // The order metadata is already saved. Retry its index operation separately.
+    }
+    if ( ! $restored ) {
+      $registration = $account && ! empty($registration_dates)
+        ? array('account' => $account['id'], 'dates' => $registration_dates)
+        : array();
+      if ( ! self::schedule_order_retry($order_id, 0, false, $registration) ) {
+        throw new \RuntimeException('Tracking order recovery could not be scheduled.');
+      }
+    }
+    return $restored;
+  }
+
+  public static function retry_order_links( $order_id, $attempt, $deleted = false, $wp_cron = false, $registration = array() )
   {
     if ( ! is_int($order_id) || $order_id < 1 || ! is_int($attempt) || ! isset(self::ORDER_RETRY_DELAYS[$attempt]) ) {
       return;
     }
+    $registration = is_array($registration) ? $registration : array();
     try {
-      if ( self::with_order_lock($order_id, function() use ($order_id, $deleted) {
-        return true === $deleted ? self::remove_order_links($order_id) : self::restore_order_links(self::account(), $order_id);
+      $account = true === $deleted ? false : self::account();
+      // Only retry registration for the original account and barcodes still present on the order.
+      $registration_dates = $account && $account['id'] === ($registration['account'] ?? null) && is_array($registration['dates'] ?? null)
+        ? $registration['dates']
+        : array();
+      if ( self::with_order_lock($order_id, function() use ($account, $order_id, $deleted, $registration_dates) {
+        return true === $deleted ? self::remove_order_links($order_id) : self::restore_order_links($account, $order_id, $registration_dates);
       }) ) {
         return;
       }
@@ -706,7 +728,7 @@ class OmnivaLt_Tracking_Sync
       // Queue retries without recording exception messages that can contain database details.
     }
     // An exception from native WP-Cron would also interrupt unrelated cron events.
-    if ( ! self::schedule_order_retry($order_id, $attempt + 1, $deleted) && true !== $wp_cron ) {
+    if ( ! self::schedule_order_retry($order_id, $attempt + 1, $deleted, $registration) && true !== $wp_cron ) {
       throw new \RuntimeException('Tracking order links could not be restored.');
     }
   }
@@ -718,27 +740,39 @@ class OmnivaLt_Tracking_Sync
     if ( '' !== $wpdb->last_error ) {
       return false;
     }
-    if ( ! $account || ! $order instanceof WC_Order || 'shop_order' !== $order->get_type() ) {
+    if ( ! $order instanceof WC_Order || 'shop_order' !== $order->get_type() ) {
       return true;
     }
     $keys = OmnivaLt_Core::get_configs('meta_keys');
-    $barcodes = self::read_barcode_meta($order, $keys['barcodes']);
+    $barcodes = self::read_barcode_meta($order, $keys['barcodes'], true);
     if ( false === $barcodes ) {
       return false;
     }
-    if ( empty($barcodes) ) {
-      return true;
+    $barcodes = array_map(array('OmnivaLt_Tracking_Storage', 'normalize_barcode'), $barcodes);
+    if ( in_array(false, $barcodes, true) ) {
+      return false;
     }
     $storage = self::storage();
-    if ( ! $storage->exists() && ! $storage->install() ) {
-      return false;
+    $will_record_registration = ! empty($registration_dates) && ! empty($barcodes);
+    if ( ! $storage->exists($will_record_registration) ) {
+      // @phpstan-ignore notIdentical.alwaysFalse (The table query in exists() can update wpdb::$last_error.)
+      if ( '' !== $wpdb->last_error ) {
+        return false;
+      }
+      if ( (empty($barcodes) || ! $account) && ! $storage->links_exist() ) {
+        return '' === $wpdb->last_error;
+      }
+      // @phpstan-ignore notIdentical.alwaysFalse (The separate links_exist() query can update wpdb::$last_error.)
+      if ( '' !== $wpdb->last_error || ! $storage->install() ) {
+        return false;
+      }
     }
     $previous = $storage->order_barcodes($order_id);
     // Reconcile every indexed barcode against the authoritative metadata under the lock.
-    return false !== $previous && self::register_links($storage, $account['id'], $order_id, $barcodes, $previous, $registration_dates);
+    return false !== $previous && self::reconcile_links($storage, $account['id'] ?? null, $order_id, $barcodes, $previous, $registration_dates);
   }
 
-  private static function read_barcode_meta( $order, $meta_key )
+  private static function read_barcode_meta( $order, $meta_key, $require_valid = false )
   {
     global $wpdb;
     // Force a fresh metadata read after taking the order lock.
@@ -747,7 +781,11 @@ class OmnivaLt_Tracking_Sync
     if ( '' !== $wpdb->last_error ) {
       return false;
     }
-    return is_array($barcodes) || OmnivaLt_Tracking_Storage::valid_barcode($barcodes) ? (array) $barcodes : array();
+    if ( is_array($barcodes) || OmnivaLt_Tracking_Storage::valid_barcode($barcodes) ) {
+      return (array) $barcodes;
+    }
+    // Only the canonical empty value can authorize unlinking every barcode.
+    return $require_valid && '' !== $barcodes ? false : array();
   }
 
   private static function with_order_lock( $order_id, $operation )
@@ -757,13 +795,17 @@ class OmnivaLt_Tracking_Sync
     return self::storage()->with_lock($lock, 1, $operation);
   }
 
-  private static function schedule_order_retry( $order_id, $attempt, $deleted = false )
+  private static function schedule_order_retry( $order_id, $attempt, $deleted = false, $registration = array() )
   {
     if ( ! isset(self::ORDER_RETRY_DELAYS[$attempt]) ) {
       return false;
     }
     $args = true === $deleted ? array($order_id, $attempt, true) : array($order_id, $attempt);
     $cron_args = array($order_id, $attempt, true === $deleted, true);
+    if ( ! empty($registration) ) {
+      $args = array($order_id, $attempt, true === $deleted, false, $registration);
+      $cron_args[] = $registration;
+    }
     $when = time() + self::ORDER_RETRY_DELAYS[$attempt] * MINUTE_IN_SECONDS;
     if ( wp_next_scheduled(self::RETRY_ORDER_HOOK, $cron_args) ) {
       return true;
@@ -784,47 +826,50 @@ class OmnivaLt_Tracking_Sync
     return (bool) wp_next_scheduled(self::RETRY_ORDER_HOOK, $cron_args);
   }
 
-  private static function register_links( $storage, $account, $order_id, $barcodes, $previous_barcodes, $registration_dates )
+  private static function reconcile_links( $storage, $account_id, $order_id, $barcodes, $previous_barcodes, $registration_dates )
   {
+    if ( empty($barcodes) ) {
+      return empty($previous_barcodes) || $storage->delete_order($order_id);
+    }
     $all_linked = true;
     foreach ( $barcodes as $barcode ) {
-      $barcode = OmnivaLt_Tracking_Storage::normalize_barcode($barcode);
-      if ( false === $barcode || ! $storage->link($order_id, $barcode) ) {
+      if ( ! $storage->link($order_id, $barcode) ) {
         $all_linked = false;
         continue;
       }
-      $row = $storage->read($account, $barcode);
+      if ( null === $account_id || ! is_string($registration_dates[$barcode] ?? null) ) {
+        continue;
+      }
+      $row = $storage->read($account_id, $barcode);
       if ( false === $row ) {
         $all_linked = false;
         continue;
       }
       if ( null === $row ) {
-        $state = array('registered_locally' => true, 'shipment_status' => 'registered', 'events' => array());
-        if ( isset($registration_dates[$barcode]) ) {
-          $state['registered_at'] = $registration_dates[$barcode];
-        }
+        $state = array('registered_locally' => true, 'shipment_status' => 'registered', 'events' => array(), 'registered_at' => $registration_dates[$barcode]);
         $transition = array(array(
           'barcode' => $barcode,
-          'event_id' => 'local-' . substr(hash('sha256', $account . ':' . $order_id . ':' . $barcode), 0, 32),
+          'event_id' => 'local-' . substr(hash('sha256', $account_id . ':' . $order_id . ':' . $barcode), 0, 32),
           'before' => array('shipment_status' => '', 'warnings' => array('missing' => false, 'stopped' => false)),
           'after' => array('shipment_status' => 'registered', 'warnings' => array('missing' => false, 'stopped' => false)),
         ));
         $sync = null;
-        if ( ! OmnivaLt_Tracking_Automations::queue_transitions($account, $transition, $sync) ) {
+        if ( ! OmnivaLt_Tracking_Automations::queue_transitions($account_id, $transition, $sync) ) {
           $all_linked = false;
           continue;
         }
-        if ( true !== $storage->write_result($account, $barcode, $state, null) ) {
+        if ( true !== $storage->write_result($account_id, $barcode, $state, null) ) {
           $all_linked = false;
           continue;
         }
       }
-      $pending = $storage->pending($account, $barcode);
-      if ( false === $pending || (! empty($pending) && true !== self::merge_stored_history($storage, $account, $barcode, $pending)) ) {
+      $pending = $storage->pending($account_id, $barcode);
+      if ( false === $pending || (! empty($pending) && true !== self::merge_stored_history($storage, $account_id, $barcode, $pending)) ) {
         $all_linked = false;
       }
     }
-    return $all_linked && (empty($previous_barcodes) || $storage->unlink_replaced_barcodes($order_id, $previous_barcodes, $barcodes));
+    $unlinked = $storage->unlink_replaced_barcodes($order_id, $previous_barcodes, $barcodes);
+    return $all_linked && $unlinked;
   }
 
   public static function delete_order( $order_id )

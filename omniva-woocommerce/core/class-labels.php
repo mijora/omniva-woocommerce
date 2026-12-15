@@ -117,10 +117,7 @@ class OmnivaLt_Labels
 
       if ( $needs_generation ) {
         $result['generated'] = true;
-        if ( $regenerate ) {
-          OmnivaLt_Omniva_Order::set_barcodes($order->id, '');
-        }
-        $barcodes = $this->register_label($order);
+        $barcodes = $this->register_label($order, $regenerate);
       }
 
       if ( ! is_array($barcodes) ) {
@@ -219,18 +216,36 @@ class OmnivaLt_Labels
     return is_array($barcodes) ? $barcodes : array();
   }
 
-  private function register_label( $order )
+  private function register_label( $order, $regenerate = false )
   {
-    OmnivaLt_Omniva_Order::set_error($order->id, '');
-    $status = $this->omnivalt_api->get_tracking_number($order->id);
+    // Keep the tracking links through the temporary clear in case registration returns the same barcode.
+    $cleared = $regenerate && OmnivaLt_Omniva_Order::set_barcodes($order->id, '', false);
+    $saved = false;
+    try {
+      OmnivaLt_Omniva_Order::set_error($order->id, '');
+      $status = $this->omnivalt_api->get_tracking_number($order->id);
 
-    if ( ! empty($status['debug']) && isset($this->omnivalt_settings['debug_notice']) && $this->omnivalt_settings['debug_notice'] === 'yes' ) {
-      OmnivaLt_Helper::add_msg('<b>OMNIVA RESPONSE DEBUG:</b><br/><pre style="white-space:pre-wrap;">' . htmlspecialchars(json_encode($status['debug'],JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>', 'notice');
+      if ( ! empty($status['debug']) && isset($this->omnivalt_settings['debug_notice']) && $this->omnivalt_settings['debug_notice'] === 'yes' ) {
+        OmnivaLt_Helper::add_msg('<b>OMNIVA RESPONSE DEBUG:</b><br/><pre style="white-space:pre-wrap;">' . htmlspecialchars(wp_json_encode($status['debug'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) . '</pre>', 'notice');
+      }
+
+      $registered = isset($status['status']) && $status['status'] === true;
+      if ( $registered ) {
+        $barcodes = $status['barcodes'];
+        // The registration path reconciles the links and records the actual registration event.
+        $saved = OmnivaLt_Omniva_Order::set_barcodes($order->id, $barcodes, false);
+      }
+    } finally {
+      if ( ($cleared && ! $saved) || ($saved && empty($barcodes)) ) {
+        try {
+          OmnivaLt_Tracking_Sync::reconcile_order_barcodes($order->id);
+        } catch ( \Throwable $e ) {
+          // A tracking cleanup failure cannot replace the label registration result.
+        }
+      }
     }
 
-    if ( isset($status['status']) && $status['status'] === true ) {
-      $barcodes = $status['barcodes'];
-      $saved = OmnivaLt_Omniva_Order::set_barcodes($order->id, $barcodes);
+    if ( $registered ) {
       $use_registered_rule = null !== OmnivaLt_Tracking_Automations::registered_status_rule(OmnivaLt_Core::get_settings());
       try {
         if ( $saved ) {
