@@ -39,7 +39,7 @@ class OmnivaLt_Core
   {
     $error_prefix = __('Omniva plugin not working', 'omnivalt');
 
-    if ( version_compare(PHP_VERSION, '7.0.0', '<') ) {
+    if ( version_compare(PHP_VERSION, OMNIVALT_MIN_PHP_VERSION, '<') ) {
       OmnivaLt_Helper::add_msg(__('The website is using too low a PHP version', 'omnivalt'), 'error', $error_prefix);
       return false;
     }

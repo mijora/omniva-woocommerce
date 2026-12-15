@@ -17,6 +17,7 @@
 - improved layout and spacing in the plugin's admin interface
 
 ### Fixed
+- raised the PHP minimum to 7.4 and added an admin notice when Omniva Delivery skips loading on older PHP versions
 - fixed Shipments dialogs and the mobile filter panel to extend to the top of the screen
 - fixed the full-screen parcel machine map to cover the viewport when the WordPress admin bar is present
 - fixed courier call and cancellation dialogs to open at the top of their content every time

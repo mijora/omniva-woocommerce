@@ -1,7 +1,7 @@
 # Omniva plugin for WP WooCommerce
 
 ## Minimum requirements
-- Server: PHP 7.2
+- Server: PHP 7.4
 - System: Wordpress 5.9
 - Plugins: WooCommerce 6.4
 
