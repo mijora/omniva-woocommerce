@@ -579,6 +579,7 @@ class OmnivaLt_Core
     add_action(OmnivaLt_Tracking_Sync::LINKS_HOOK, array('OmnivaLt_Tracking_Sync', 'fill_links'));
     add_filter('posts_where', array('OmnivaLt_Tracking_Sync', 'fill_links_cpt_where'), 10, 2);
     add_action(OmnivaLt_Tracking_Sync::RETRY_ORDER_HOOK, array('OmnivaLt_Tracking_Sync', 'retry_order_links'), 10, 5);
+    add_action(OmnivaLt_Tracking_Sync::QUEUE_CLEANUP_HOOK, array('OmnivaLt_Tracking_Sync', 'run_queue_cleanup'));
     add_action(OmnivaLt_Tracking_Automations::ALERTS_HOOK, array('OmnivaLt_Tracking_Automations', 'run_alert_job'), 10, 0);
     add_action('add_option_woocommerce_omnivalt_settings', array('OmnivaLt_Tracking_Sync', 'ensure_scheduled'), 10, 0);
     add_action('update_option_woocommerce_omnivalt_settings', array('OmnivaLt_Tracking_Sync', 'ensure_scheduled'), 10, 0);

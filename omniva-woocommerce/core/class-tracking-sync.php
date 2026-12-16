@@ -7,8 +7,11 @@ class OmnivaLt_Tracking_Sync
   const GROUP = 'omnivalt_tracking';
   const LINKS_HOOK = 'omnivalt_tracking_fill_links';
   const RETRY_ORDER_HOOK = 'omnivalt_tracking_retry_order_links';
+  const QUEUE_CLEANUP_HOOK = 'omnivalt_tracking_cleanup_queue';
   private const LINKS_OPTION = 'omnivalt_tracking_links_v1';
   private const LINK_RECOVERY_OPTION = 'omnivalt_tracking_link_recovery';
+  private const STATE_OPTION_PREFIX = 'omnivalt_tracking_sync_';
+  private const QUEUE_CLEANUP_PAGE_SIZE = 20;
   private const LINK_RECOVERY_FAILURE_LIMIT = 3;
   private const LINKS_BATCH_SIZE = 100;
   private const ORDER_RETRY_DELAYS = array(1, 5, 30, 60);
@@ -47,6 +50,9 @@ class OmnivaLt_Tracking_Sync
 
   public static function ensure_scheduled()
   {
+    if ( ! wp_next_scheduled(self::QUEUE_CLEANUP_HOOK) ) {
+      wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', self::QUEUE_CLEANUP_HOOK);
+    }
     if ( ! function_exists('as_get_scheduled_actions') || ! function_exists('as_schedule_single_action') ) {
       return;
     }
@@ -197,7 +203,7 @@ class OmnivaLt_Tracking_Sync
   /** Read the account state directly from the database rather than from this request's option cache. */
   public static function read_state( $account_id )
   {
-    $key = 'omnivalt_tracking_sync_' . $account_id;
+    $key = self::STATE_OPTION_PREFIX . $account_id;
     self::flush_option_cache($key);
     $state = get_option($key, array());
     return is_array($state) ? $state : array();
@@ -217,7 +223,7 @@ class OmnivaLt_Tracking_Sync
     if ( ! is_string($account_id) || '' === $account_id || ! is_callable($mutator) ) {
       return false;
     }
-    $key = 'omnivalt_tracking_sync_' . $account_id;
+    $key = self::STATE_OPTION_PREFIX . $account_id;
     $lock = 'omnivalt-tracking-state-' . substr(hash('sha256', $wpdb->prefix . $account_id), 0, 32);
     // The lock is never held while another lock is requested, so waiting for it cannot deadlock.
     return self::storage()->with_lock($lock, 5, function() use ($account_id, $key, $mutator) {
@@ -307,6 +313,39 @@ class OmnivaLt_Tracking_Sync
       as_unschedule_all_actions('', array(), self::GROUP);
     }
     wp_unschedule_hook(self::RETRY_ORDER_HOOK);
+    wp_unschedule_hook(self::QUEUE_CLEANUP_HOOK);
+  }
+
+  /** Walk account options in bounded pages even when no OMX account is configured. */
+  public static function run_queue_cleanup( $after = '' )
+  {
+    global $wpdb;
+    if ( ! is_string($after) || ('' !== $after && 0 !== strpos($after, self::STATE_OPTION_PREFIX)) ) {
+      return;
+    }
+    // The Options API cannot list keys by prefix. Fetch a fresh page of names without reading their values.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+    $names = $wpdb->get_col($wpdb->prepare(
+      "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name LIMIT %d",
+      $wpdb->esc_like(self::STATE_OPTION_PREFIX) . '%',
+      $after,
+      self::QUEUE_CLEANUP_PAGE_SIZE + 1
+    ));
+    if ( '' !== $wpdb->last_error || empty($names) ) {
+      return;
+    }
+    $page = array_slice($names, 0, self::QUEUE_CLEANUP_PAGE_SIZE);
+    foreach ( $page as $option_name ) {
+      $account_id = substr($option_name, strlen(self::STATE_OPTION_PREFIX));
+      if ( 1 === preg_match('/^[a-f0-9]{64}$/D', $account_id) ) {
+        self::with_sync_lock($account_id, function() use ( $account_id ) {
+          return OmnivaLt_Tracking_Automations::cleanup_queue($account_id);
+        });
+      }
+    }
+    if ( count($names) > count($page) ) {
+      wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::QUEUE_CLEANUP_HOOK, array(end($page)));
+    }
   }
 
   private static function run_locked( $account, $manual )
@@ -327,7 +366,8 @@ class OmnivaLt_Tracking_Sync
     }
     $sync = self::read_state($account['id']);
     OmnivaLt_Tracking_Automations::schedule_pending_alerts($sync);
-    OmnivaLt_Tracking_Automations::process_pending_status_actions($storage, $account['id'], $sync);
+    $status_budget = null;
+    OmnivaLt_Tracking_Automations::process_pending_status_actions($storage, $account['id'], $sync, null, array(), $status_budget);
     // Persist before querying: an API failure must not hide the data gap.
     $gap_state = self::update_state($account['id'], function( $state ) {
       if ( ! empty($state['last_success']) && $state['last_success'] < time() - 30 * DAY_IN_SECONDS && ($state['gap_seen'] ?? 0) !== $state['last_success'] ) {
@@ -429,7 +469,7 @@ class OmnivaLt_Tracking_Sync
       return;
     }
     $sync = $page_state;
-    OmnivaLt_Tracking_Automations::process_pending_status_actions($storage, $account['id'], $sync);
+    $status_available = OmnivaLt_Tracking_Automations::process_pending_status_actions($storage, $account['id'], $sync, null, array(), $status_budget);
     if ( ! $last_page ) {
       self::schedule(time() + MINUTE_IN_SECONDS);
       return;
@@ -462,7 +502,8 @@ class OmnivaLt_Tracking_Sync
     if ( $recovery_saved && ! $recovering ) {
       $storage->purge_pending(time() - 7 * DAY_IN_SECONDS);
     }
-    self::schedule(time() + ($recovery_saved && $recovering ? MINUTE_IN_SECONDS : HOUR_IN_SECONDS));
+    $status_backlog = $status_available && ! empty($status_budget['has_more']) && ! empty($status_budget['made_progress']);
+    self::schedule(time() + (($status_backlog || ($recovery_saved && $recovering)) ? MINUTE_IN_SECONDS : HOUR_IN_SECONDS));
   }
 
   private static function apply_pending_barcode( $storage, $account, $barcode )
@@ -849,6 +890,7 @@ class OmnivaLt_Tracking_Sync
         $state = array('registered_locally' => true, 'shipment_status' => 'registered', 'events' => array(), 'registered_at' => $registration_dates[$barcode]);
         $transition = array(array(
           'barcode' => $barcode,
+          'registration_order_id' => $order_id,
           'event_id' => 'local-' . substr(hash('sha256', $account_id . ':' . $order_id . ':' . $barcode), 0, 32),
           'before' => array('shipment_status' => '', 'warnings' => array('missing' => false, 'stopped' => false)),
           'after' => array('shipment_status' => 'registered', 'warnings' => array('missing' => false, 'stopped' => false)),
