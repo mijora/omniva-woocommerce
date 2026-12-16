@@ -5,7 +5,7 @@
  * Author: Omniva
  * Author URI: https://www.omniva.lt/
  * Plugin URI: https://www.omniva.lt/en/business/integrations-for-e-shops
- * Version: 1.21.0
+ * Version: 1.22.0
  * Domain Path: /languages
  * Text Domain: omnivalt
  * 
@@ -14,7 +14,7 @@
  * Requires Plugins: woocommerce
  * WC requires at least: 6.4.0
  * WC tested up to: 11.3.0
- * Requires PHP: 7.2
+ * Requires PHP: 7.4
  * PHP tested up to: 8.1.34
  */
 
@@ -22,7 +22,31 @@ if (!defined('WPINC')) {
   die;
 }
 
-define('OMNIVALT_VERSION', '1.21.0');
+define('OMNIVALT_MIN_PHP_VERSION', '7.4');
+
+// Keep this file parseable on PHP 7.2 so the guard can run before loading core or vendor code.
+if (version_compare(PHP_VERSION, OMNIVALT_MIN_PHP_VERSION, '<')) {
+  if (is_admin()) {
+    $omnivalt_php_notice = static function() {
+      load_plugin_textdomain('omnivalt', false, dirname(plugin_basename(__FILE__)) . '/languages');
+
+      echo '<div class="notice notice-error"><p>' . esc_html(sprintf(
+        /* translators: %s: Minimum required PHP version. */
+        __('Omniva Delivery requires PHP %s or newer. Update PHP to use the plugin.', 'omnivalt'),
+        OMNIVALT_MIN_PHP_VERSION
+      )) . '</p></div>';
+    };
+
+    add_action('admin_notices', $omnivalt_php_notice);
+    add_action('network_admin_notices', $omnivalt_php_notice);
+  }
+
+  return;
+}
+
+define('OMNIVALT_VERSION', '1.22.0');
+// Change only when a release should show the What's New dialog again.
+define('OMNIVALT_WHATS_NEW_VERSION', '1.22.0');
 define('OMNIVALT_DIR', plugin_dir_path(__FILE__));
 define('OMNIVALT_URL', plugin_dir_url(__FILE__));
 define('OMNIVALT_BASENAME', plugin_basename(__FILE__));

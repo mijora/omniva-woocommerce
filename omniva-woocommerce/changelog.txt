@@ -1,5 +1,25 @@
 == Changelog ==
 
+= 1.22.0 =
+- added OMX shipment tracking to the Shipments page, with status badges, latest-event details and shipment event history
+- added automatic background synchronization and a manual update action limited to once per minute
+- added warnings when shipment tracking synchronization has been failing for 24 hours or when more than 30 days have passed since the last successful sync
+- added tracking support for recently registered shipments and kept tracking linked to orders when address cards are regenerated
+- added a Shipment Status filter that uses the same tracking statuses as the shipment badges
+- added a What's New dialog that opens automatically in Settings or Shipments for existing stores with unseen updates, with a View button in Settings for manual access
+- added order fulfilment settings to automatically change WooCommerce order statuses based on shipment tracking, with rules that can match any or all linked shipments
+- added configurable email alerts for the store team when a shipment starts returning, goes missing from a parcel machine, or stops moving, with custom recipient addresses
+- added a data retention card. Delete tracking data on uninstall is enabled by default and removes tracking data when the plugin is deleted in WordPress. WooCommerce orders, shipment barcodes and Omniva settings are kept.
+- added Tracking history retention for finished shipments, with a default of 90 days after the last tracking event and options for 30, 60 or 90 days or Unlimited. Scheduled cleanup removes detailed history and keeps the latest shipment status and last event date.
+- renamed the Shipments page heading to "Omniva Shipments"
+- improved manifest date filtering with a single date-range field, an inclusive end date, and clear feedback for invalid dates
+- improved layout and spacing in the plugin's admin interface
+- raised the PHP minimum to 7.4 and added an admin notice when Omniva Delivery skips loading on older PHP versions
+- fixed Shipments dialogs and the mobile filter panel to extend to the top of the screen
+- fixed the full-screen parcel machine map to cover the viewport when the WordPress admin bar is present
+- fixed courier call and cancellation dialogs to open at the top of their content every time
+- fixed the Shipments list so it refreshes after generating or regenerating address cards or creating a manifest
+
 = 1.21.0 =
 - added native WordPress plugin update support
 - added WooCommerce dependency declaration to the plugin metadata

@@ -379,6 +379,53 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'description' => __('Show tracking information in WooCommerce Order emails.', 'omnivalt'),
         'default' => 'yes',
       );
+      $fields['tracking_auto_status_enabled'] = array(
+        'title' => __('Automatically change order status from shipment tracking', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('When enabled, tracking status rules can change an order status. Orders in Cancelled, Refunded or Failed status are exempt from these rules.', 'omnivalt'),
+        'default' => 'no',
+      );
+      $fields['tracking_status_rules'] = array(
+        'title' => __('Shipment tracking status rules', 'omnivalt'),
+        'type' => 'tracking_status_rules',
+        'description' => __('Choose a WooCommerce order status for each shipment tracking status. For multi-parcel orders, choose whether any or all linked shipments must currently be in that status before the order changes.', 'omnivalt'),
+        'default' => wp_json_encode(OmnivaLt_Tracking_Automations::default_rules()),
+        'class' => 'omniva_tracking_auto',
+      );
+      $fields['tracking_alerts_enabled'] = array(
+        'title' => __('Send email when selected shipment events occur', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Choose which shipment events send an email alert to the store team.', 'omnivalt'),
+        'default' => 'no',
+      );
+      $fields['tracking_alert_returning'] = array(
+        'title' => __('Shipment starts returning', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Send one alert when a shipment enters the Returning status.', 'omnivalt'),
+        'default' => 'no',
+        'class' => 'omniva_tracking_alert_event',
+      );
+      $fields['tracking_alert_missing'] = array(
+        'title' => __('Shipment is missing', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Send one alert when Omniva reports that a shipment is missing from a parcel machine.', 'omnivalt'),
+        'default' => 'no',
+        'class' => 'omniva_tracking_alert_event',
+      );
+      $fields['tracking_alert_stopped'] = array(
+        'title' => __('Shipment movement stops', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Send one alert when Omniva reports stopped shipment movement.', 'omnivalt'),
+        'default' => 'no',
+        'class' => 'omniva_tracking_alert_event',
+      );
+      $fields['tracking_alert_recipient_emails'] = array(
+        'title' => __('Send tracking alerts to', 'omnivalt'),
+        'type' => 'textarea',
+        'default' => '',
+        'description' => __('Enter store team email addresses, one per line or separated by commas. Leave blank to use the default store recipients.', 'omnivalt'),
+        'class' => 'omniva_tracking_alert_recipient',
+      );
       $fields['auto_generate_labels'] = array(
         'title' => __('Automatic address card generation', 'omnivalt'),
         'type' => 'checkbox',
@@ -445,12 +492,17 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'description' => __('Custom email subject (this field value not translating into other languages).', 'omnivalt'),
         'placeholder' => __('Your order shipment has been registered', 'omnivalt')
       );
+      $registered_rule_active = null !== OmnivaLt_Tracking_Automations::registered_status_rule(OmnivaLt_Core::get_settings());
       $fields['status_created_label'] = array(
         'title' => __('Change Order status when a address card is created', 'omnivalt'),
         'type' => 'select',
         'options' => array_merge(['' => '- ' . __('Do not change', 'omnivalt') . ' -'], $order_status_options),
         'default' => '',
-        'description' => __('The order status will be changed to selected when the shipment address card is generated.', 'omnivalt')
+        'description' => __('The order status will be changed to selected when the shipment address card is generated.', 'omnivalt') . ' <span role="status" class="omnivalt-label-status-overridden' . ($registered_rule_active ? '' : ' hidden') . '">' . sprintf(
+          /* translators: %s: The Registered shipment tracking status. */
+          esc_html__('The %s tracking rule takes priority over this setting.', 'omnivalt'),
+          esc_html__('Registered', 'omnivalt')
+        ) . '</span>'
       );
       $fields['send_email_on_arrive'] = array(
         'title' => __('Send email on shipment arrive', 'omnivalt'),
@@ -539,6 +591,28 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'title-main' => __('Logs list', 'omnivalt'),
         'title' => __('Logged communications with API', 'omnivalt'),
         'class' => 'omniva_debug'
+      );
+      $fields['hr_data_retention'] = array(
+        'type' => 'hr',
+        'title' => __('Data retention', 'omnivalt'),
+      );
+      $fields['delete_tracking_data_on_uninstall'] = array(
+        'title' => __('Delete tracking data on uninstall', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Deleting the plugin in WordPress permanently removes its tracking history, sync data and queues. WooCommerce orders, shipment barcodes and Omniva settings are kept.', 'omnivalt'),
+        'default' => 'yes',
+      );
+      $fields['tracking_history_retention'] = array(
+        'title' => __('Tracking history retention', 'omnivalt'),
+        'type' => 'select',
+        'description' => __('For finished shipments, this period starts at the last tracking event. Detailed history is deleted after the period ends. The latest status, last event date and barcode are kept. A shorter period also applies to existing history.', 'omnivalt'),
+        'options' => array(
+          '30' => __('30 days', 'omnivalt'),
+          '60' => __('60 days', 'omnivalt'),
+          '90' => __('90 days', 'omnivalt'),
+          'unlimited' => __('Unlimited', 'omnivalt'),
+        ),
+        'default' => OmnivaLt_Tracking_Sync::DEFAULT_HISTORY_RETENTION,
       );
       $fields['hr_end'] = array(
         'type' => 'hr',
@@ -1010,6 +1084,207 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
     public function validate_position_field( $key, $value ) {
       $values = wp_json_encode($value);
       return $values;
+    }
+
+    public function validate_tracking_auto_status_enabled_field( $key, $value )
+    {
+      if ( 'yes' !== $this->validate_checkbox_field($key, $value) ) {
+        return 'no';
+      }
+
+      $rules = $this->get_field_value('tracking_status_rules', $this->form_fields['tracking_status_rules'], $this->get_post_data());
+      foreach ( OmnivaLt_Tracking_Automations::normalize_rules($rules) as $rule ) {
+        if ( '' !== $rule['target'] ) {
+          return 'yes';
+        }
+      }
+      return 'no';
+    }
+
+    public function validate_tracking_alerts_enabled_field( $key, $value )
+    {
+      if ( 'yes' !== $this->validate_checkbox_field($key, $value) ) {
+        return 'no';
+      }
+
+      $post_data = $this->get_post_data();
+      foreach ( array('tracking_alert_returning', 'tracking_alert_missing', 'tracking_alert_stopped') as $alert_key ) {
+        if ( 'yes' === $this->get_field_value($alert_key, $this->form_fields[$alert_key], $post_data) ) {
+          return 'yes';
+        }
+      }
+      return 'no';
+    }
+
+    public function validate_tracking_alert_recipient_emails_field( $key, $value )
+    {
+      if ( null !== $value ) {
+        $emails = OmnivaLt_Tracking_Automations::normalize_alert_recipient_emails(is_string($value) ? wp_unslash($value) : $value);
+        if ( false !== $emails ) {
+          return $emails;
+        }
+        WC_Admin_Settings::add_error(__('Enter valid email addresses for tracking alerts, one per line or separated by commas.', 'omnivalt'));
+      }
+
+      return $this->get_option($key, '');
+    }
+
+    public function validate_tracking_history_retention_field( $key, $value )
+    {
+      if ( is_string($value) && in_array($value, OmnivaLt_Tracking_Sync::HISTORY_RETENTION_VALUES, true) ) {
+        return $value;
+      }
+      return $this->get_option($key);
+    }
+
+    public function validate_tracking_status_rules_field( $key, $value )
+    {
+      if ( ! is_array($value) || ! in_array($value['conditions_present'] ?? null, array('1', 1), true)
+        || (array_key_exists('conditions', $value) && ! is_array($value['conditions'])) ) {
+        $current = $this->get_option($key, wp_json_encode(OmnivaLt_Tracking_Automations::default_rules()));
+        return is_string($current) ? $current : wp_json_encode(OmnivaLt_Tracking_Automations::normalize_rules($current));
+      }
+
+      $order_statuses = OmnivaLt_Wc_Order::get_all_statuses();
+      $tracking_statuses = OmnivaLt_Tracking_Sync::status_labels();
+      $rules = OmnivaLt_Tracking_Automations::default_rules();
+      $used_statuses = array();
+      foreach ( $value['conditions'] ?? array() as $condition ) {
+        if ( ! is_array($condition) || ! isset($condition['shipment_status']) || ! is_string($condition['shipment_status']) ) {
+          continue;
+        }
+        $tracking_status = sanitize_key(wp_unslash($condition['shipment_status']));
+        if ( ! isset($tracking_statuses[$tracking_status]) || isset($used_statuses[$tracking_status]) ) {
+          continue;
+        }
+        $used_statuses[$tracking_status] = true;
+
+        $target = isset($condition['target']) && is_string($condition['target']) ? sanitize_key(wp_unslash($condition['target'])) : '';
+        if ( '' === $target || ! isset($order_statuses[$target]) ) {
+          continue;
+        }
+        $scope = isset($condition['scope']) && is_string($condition['scope']) ? sanitize_key(wp_unslash($condition['scope'])) : '';
+        if ( ! in_array($scope, array('any', 'all'), true) ) {
+          $scope = $rules[$tracking_status]['scope'];
+        }
+        $rules[$tracking_status] = array('target' => $target, 'scope' => $scope);
+      }
+
+      $encoded = wp_json_encode($rules);
+      return is_string($encoded) ? $encoded : wp_json_encode(OmnivaLt_Tracking_Automations::default_rules());
+    }
+
+    public function generate_tracking_status_rules_html( $key, $value )
+    {
+      $field_key = $this->get_field_key($key);
+      $raw_rules = $this->get_option($key, isset($value['default']) ? $value['default'] : '');
+      if ( is_string($raw_rules) ) {
+        $decoded = json_decode($raw_rules, true);
+        $raw_rules = is_array($decoded) ? $decoded : array();
+      }
+      $rules = OmnivaLt_Tracking_Automations::normalize_rules($raw_rules);
+      $tracking_statuses = OmnivaLt_Tracking_Sync::status_labels();
+      $order_statuses = OmnivaLt_Wc_Order::get_all_statuses();
+      $condition_rows = array();
+      foreach ( $rules as $tracking_status => $rule ) {
+        if ( '' !== $rule['target'] ) {
+          $condition_rows[] = array(
+            'shipment_status' => $tracking_status,
+            'target' => $rule['target'],
+            'scope' => $rule['scope'],
+          );
+        }
+      }
+      if ( empty($condition_rows) ) {
+        $condition_rows[] = array('shipment_status' => '', 'target' => '', 'scope' => 'any');
+      }
+
+      ob_start();
+      ?>
+      <tr valign="top" class="omniva_tracking_auto">
+        <th scope="row" class="titledesc"><span><?php echo esc_html($value['title']); ?></span></th>
+        <td class="forminp">
+          <fieldset class="omnivalt-tracking-rule-builder" data-tracking-rule-builder data-tracking-status-count="<?php echo esc_attr((string) count($tracking_statuses)); ?>">
+            <legend class="screen-reader-text"><?php esc_html_e('Shipment tracking order status conditions', 'omnivalt'); ?></legend>
+            <input type="hidden" name="<?php echo esc_attr($field_key . '[conditions_present]'); ?>" value="1">
+            <div class="omnivalt-tracking-rule-builder__header" aria-hidden="true">
+              <span><?php esc_html_e('Shipment status', 'omnivalt'); ?></span>
+              <span><?php esc_html_e('Change order status to', 'omnivalt'); ?></span>
+              <span><?php esc_html_e('For multiple shipments', 'omnivalt'); ?></span>
+              <span></span>
+            </div>
+            <div class="omnivalt-tracking-rule-builder__rows" data-tracking-rule-rows>
+              <?php foreach ( $condition_rows as $index => $condition ) : ?>
+                <?php echo $this->tracking_status_rule_row_html($field_key, $index, $condition, $tracking_statuses, $order_statuses); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Dynamic values are escaped in the row renderer. ?>
+              <?php endforeach; ?>
+            </div>
+            <template data-tracking-rule-template>
+              <?php echo $this->tracking_status_rule_row_html($field_key, '__index__', array('shipment_status' => '', 'target' => '', 'scope' => 'any'), $tracking_statuses, $order_statuses); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Dynamic values are escaped in the row renderer. ?>
+            </template>
+            <button type="button" class="omnivalt-tracking-rule-builder__add" data-tracking-rule-add>
+              <span aria-hidden="true">+</span>
+              <?php esc_html_e('Add condition', 'omnivalt'); ?>
+            </button>
+            <?php if ( ! empty($value['description']) ) : ?>
+              <p class="description"><?php echo wp_kses_post($value['description']); ?></p>
+            <?php endif; ?>
+          </fieldset>
+        </td>
+      </tr>
+      <?php
+      return ob_get_clean();
+    }
+
+    private function tracking_status_rule_row_html( $field_key, $index, $condition, $tracking_statuses, $order_statuses )
+    {
+      $row_index = (string) $index;
+      $shipment_status = isset($condition['shipment_status']) && is_string($condition['shipment_status']) ? $condition['shipment_status'] : '';
+      $target = isset($condition['target']) && is_string($condition['target']) ? $condition['target'] : '';
+      $scope = isset($condition['scope']) && is_string($condition['scope']) && in_array($condition['scope'], array('any', 'all'), true) ? $condition['scope'] : 'any';
+      $shipment_status_id = $field_key . '_condition_' . $row_index . '_shipment_status';
+      $target_id = $field_key . '_condition_' . $row_index . '_order_status';
+      $scope_id = $field_key . '_condition_' . $row_index . '_scope';
+      $shipment_status_name = $field_key . '[conditions][' . $row_index . '][shipment_status]';
+      $target_name = $field_key . '[conditions][' . $row_index . '][target]';
+      $scope_name = $field_key . '[conditions][' . $row_index . '][scope]';
+      $shipment_color = $shipment_status;
+      $target_color = 0 === strpos($target, 'wc-') ? substr($target, 3) : $target;
+
+      ob_start();
+      ?>
+      <div class="omnivalt-tracking-rule-builder__row" data-tracking-rule-row data-rule-index="<?php echo esc_attr($row_index); ?>">
+        <div class="omnivalt-tracking-rule-builder__field omnivalt-tracking-rule-builder__field--shipment">
+          <label class="omnivalt-tracking-rule-builder__label" for="<?php echo esc_attr($shipment_status_id); ?>"><?php esc_html_e('Shipment status', 'omnivalt'); ?></label>
+          <select id="<?php echo esc_attr($shipment_status_id); ?>" name="<?php echo esc_attr($shipment_status_name); ?>" data-rule-field="shipment_status" data-rule-kind="shipment" data-status="<?php echo esc_attr($shipment_color); ?>">
+            <option value="" data-status="" <?php selected($shipment_status, ''); ?>><?php esc_html_e('Select shipment status', 'omnivalt'); ?></option>
+            <?php foreach ( $tracking_statuses as $status_key => $status_label ) : ?>
+              <option value="<?php echo esc_attr($status_key); ?>" data-status="<?php echo esc_attr($status_key); ?>" <?php selected($shipment_status, $status_key); ?>><?php echo esc_html($status_label); ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="omnivalt-tracking-rule-builder__field omnivalt-tracking-rule-builder__field--order">
+          <label class="omnivalt-tracking-rule-builder__label" for="<?php echo esc_attr($target_id); ?>"><?php esc_html_e('Change order status to', 'omnivalt'); ?></label>
+          <select id="<?php echo esc_attr($target_id); ?>" name="<?php echo esc_attr($target_name); ?>" data-rule-field="target" data-rule-kind="order" data-status="<?php echo esc_attr($target_color); ?>">
+            <option value="" data-status="" <?php selected($target, ''); ?>><?php esc_html_e('Select order status', 'omnivalt'); ?></option>
+            <?php foreach ( $order_statuses as $status_key => $status_label ) : ?>
+              <?php $order_status_slug = 0 === strpos($status_key, 'wc-') ? substr($status_key, 3) : $status_key; ?>
+              <option value="<?php echo esc_attr($status_key); ?>" data-status="<?php echo esc_attr($order_status_slug); ?>" <?php selected($target, $status_key); ?>><?php echo esc_html(wp_strip_all_tags($status_label)); ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="omnivalt-tracking-rule-builder__field omnivalt-tracking-rule-builder__field--scope">
+          <label class="omnivalt-tracking-rule-builder__label" for="<?php echo esc_attr($scope_id); ?>"><?php esc_html_e('For orders with multiple shipments', 'omnivalt'); ?></label>
+          <select id="<?php echo esc_attr($scope_id); ?>" name="<?php echo esc_attr($scope_name); ?>" data-rule-field="scope" data-rule-kind="scope">
+            <option value="any" <?php selected($scope, 'any'); ?>><?php esc_html_e('Any shipment is in this status', 'omnivalt'); ?></option>
+            <option value="all" <?php selected($scope, 'all'); ?>><?php esc_html_e('All shipments are in this status', 'omnivalt'); ?></option>
+          </select>
+        </div>
+        <button type="button" class="omnivalt-tracking-rule-builder__remove" data-tracking-rule-remove aria-label="<?php esc_attr_e('Remove condition', 'omnivalt'); ?>" title="<?php esc_attr_e('Remove condition', 'omnivalt'); ?>">
+          <span aria-hidden="true">−</span>
+        </button>
+      </div>
+      <?php
+      return ob_get_clean();
     }
 
     /**

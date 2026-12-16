@@ -337,4 +337,37 @@ class OmnivaLt_Wc_Order
 
         return $wc_order->update_status($status_key, $note, $manual);
     }
+
+    /**
+     * Change the order status unless the order is already in a protected status.
+     *
+     * The status is checked on the same order object that is saved, without reloading it in between.
+     * WooCommerce CRUD has no conditional status write, so a change saved by another request during
+     * this call can still be overwritten.
+     *
+     * @return string missing, invalid, protected, unchanged, updated, or failed.
+     */
+    public static function update_status_unless( $wc_order_id, $status_key, $protected_statuses, $note = '' )
+    {
+        $wc_order = self::get_order($wc_order_id);
+        if ( ! $wc_order ) {
+            return 'missing';
+        }
+
+        $all_statuses = self::get_all_statuses();
+        if ( ! isset($all_statuses[$status_key]) ) {
+            return 'invalid';
+        }
+
+        $current_status = sanitize_key((string) $wc_order->get_status());
+        if ( in_array($current_status, (array) $protected_statuses, true) ) {
+            return 'protected';
+        }
+        $target_status = 0 === strpos($status_key, 'wc-') ? substr($status_key, 3) : $status_key;
+        if ( $current_status === $target_status ) {
+            return 'unchanged';
+        }
+
+        return $wc_order->update_status($status_key, $note) ? 'updated' : 'failed';
+    }
 }

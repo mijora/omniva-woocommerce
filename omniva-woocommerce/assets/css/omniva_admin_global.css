@@ -6,6 +6,20 @@
   -ms-user-select: none; /* Internet Explorer/Edge */
   user-select: none; /* Non-prefixed version, currently supported by Chrome, Edge, Opera and Firefox */
 }
+
+:root {
+  --omnivalt-order-status-default-background: #e5e5e5;
+  --omnivalt-order-status-default-text: #777;
+  --omnivalt-order-status-completed-background: #c8d7e1;
+  --omnivalt-order-status-completed-text: #2e4453;
+  --omnivalt-order-status-on-hold-background: #f8dda7;
+  --omnivalt-order-status-on-hold-text: #94660c;
+  --omnivalt-order-status-failed-background: #eba3a3;
+  --omnivalt-order-status-failed-text: #761919;
+  --omnivalt-order-status-processing-background: #c6e1c6;
+  --omnivalt-order-status-processing-text: #5b841b;
+}
+
 .omnivalt-tip {
   position: relative;
   display: inline-block;
@@ -52,4 +66,401 @@
   background-size: 18px 18px !important;
   background-position: center;
   background-repeat: no-repeat;
+}
+
+body.omnivalt-settings-news-open {
+  overflow: hidden;
+}
+
+#omnivalt-settings-news {
+  --omniva-news-background: #edc7e8;
+  --omniva-news-accent: #290628;
+}
+
+#omnivalt-settings-news,
+#omnivalt-settings-news *,
+#omnivalt-settings-news *::before,
+#omnivalt-settings-news *::after {
+  box-sizing: border-box;
+}
+
+#omnivalt-settings-news:not([open]) {
+  display: none;
+}
+
+#omnivalt-settings-news .omnivalt-settings-news__updates[hidden],
+#omnivalt-settings-news .omnivalt-settings-news__changelog-open[hidden],
+#omnivalt-settings-news .omnivalt-settings-news__changelog[hidden] {
+  display: none;
+}
+
+#omnivalt-settings-news {
+  position: fixed;
+  inset: 0;
+  width: min(98vw, 900px);
+  max-width: none;
+  height: min(98vh, 700px);
+  height: min(98dvh, 700px);
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: clamp(5px, 0.55vw, 9px) solid var(--omniva-news-accent);
+  border-radius: clamp(18px, 1.6vw, 26px);
+  background: #fff;
+  color: #100b10;
+  font-family: 'TT Wellingtons', sans-serif;
+  font-variant-numeric: lining-nums;
+  container-type: inline-size;
+}
+
+#omnivalt-settings-news::backdrop {
+  background: rgb(0 0 0 / 53%);
+}
+
+.omnivalt-settings-news__placeholder {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: 60px 16px;
+  text-align: center;
+}
+
+.omnivalt-settings-news__placeholder p {
+  margin: 0;
+  color: inherit;
+  font-size: 16px;
+}
+
+.omnivalt-settings-news__layout {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  height: 100%;
+}
+
+.omnivalt-settings-news__intro {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding: clamp(18px, 2.4vw, 36px) clamp(16px, 2.1vw, 34px)
+    clamp(16px, 1.6vw, 26px);
+  background: var(--omniva-news-background);
+}
+
+#omnivalt-settings-news-title,
+.omnivalt-settings-news__version,
+.omnivalt-settings-news__update-heading h3,
+.omnivalt-settings-news__update-heading p {
+  margin: 0;
+  color: inherit;
+}
+
+#omnivalt-settings-news-title {
+  font-size: 22px;
+  font-size: clamp(22px, 3.2cqw, 28px);
+  font-weight: 700;
+  line-height: 1.06;
+  overflow-wrap: anywhere;
+}
+
+.omnivalt-settings-news__version {
+  margin-top: 8px;
+  font-size: 16px;
+  font-size: clamp(16px, 2.4cqw, 21px);
+  font-weight: 700;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.omnivalt-settings-news__brand-art {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+.omnivalt-settings-news__illustration {
+  display: block;
+  width: 112%;
+  max-width: none;
+  height: auto;
+  max-height: 72%;
+  min-height: 0;
+  flex: 0 1 auto;
+  object-fit: contain;
+  object-position: center bottom;
+  mask-image: radial-gradient(ellipse 76% 72%, #000 72%, transparent 99%);
+}
+
+.omnivalt-settings-news__dismiss {
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  right: 8px;
+  margin: 0;
+}
+
+.omnivalt-settings-news__close {
+  display: grid;
+  min-width: 36px;
+  min-height: 36px;
+  place-items: center;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
+#omnivalt-settings-news .omnivalt-settings-news__close:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.omnivalt-settings-news__close .dashicons {
+  width: auto;
+  height: auto;
+  font-size: clamp(24px, 1.8vw, 30px);
+  font-size: clamp(24px, 2.3cqw, 30px);
+}
+
+.omnivalt-settings-news__updates,
+.omnivalt-settings-news__changelog {
+  min-height: 0;
+  margin-top: 40px;
+  padding: 0 clamp(14px, 1.8vw, 28px) clamp(22px, 2vw, 34px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: #949494 #f4f4f4;
+  scrollbar-width: thin;
+}
+
+.omnivalt-settings-news__updates:focus-visible,
+.omnivalt-settings-news__changelog:focus-visible {
+  outline-offset: -2px;
+}
+
+.omnivalt-settings-news__update + .omnivalt-settings-news__update {
+  margin-top: clamp(22px, 2.5vw, 42px);
+  padding-top: clamp(20px, 2vw, 34px);
+  border-top: 2px solid #dca4df;
+}
+
+.omnivalt-settings-news__update-heading {
+  display: grid;
+  grid-template-columns: clamp(42px, 5.2cqw, 52px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(8px, 1vw, 16px);
+}
+
+.omnivalt-settings-news__update-heading img {
+  width: 100%;
+  height: auto;
+}
+
+.omnivalt-settings-news__icon {
+  display: block;
+  object-fit: contain;
+}
+
+.omnivalt-settings-news__update-heading h3 {
+  font-size: clamp(21px, 2.2vw, 34px);
+  font-size: clamp(21px, 2.85cqw, 34px);
+  font-weight: 700;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+
+.omnivalt-settings-news__update-heading p {
+  margin-top: 8px;
+  min-width: 0;
+  font-size: clamp(13px, 1.7cqw, 15px);
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.omnivalt-settings-news__preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: clamp(16px, 1.6vw, 26px) auto 0;
+}
+
+.omnivalt-settings-news__preview--filter {
+  max-width: 360px;
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.omnivalt-settings-news__preview--framed {
+  border: 1px solid rgba(45, 45, 45, 0.2);
+  border-radius: 8px;
+}
+
+.omnivalt-settings-news__changelog-open {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 12px auto 0;
+  padding: 9px 14px;
+  border: 1px solid var(--omniva-news-accent);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--omniva-news-accent);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.omnivalt-settings-news__changelog-open:hover {
+  background: #f8f1f8;
+}
+
+.omnivalt-settings-news__changelog-open:focus-visible,
+.omnivalt-settings-news__changelog-back:focus-visible {
+  outline: 2px solid var(--omniva-news-accent);
+  outline-offset: 2px;
+}
+
+.omnivalt-settings-news__changelog-toolbar {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid rgba(45, 45, 45, 0.18);
+  background: #fff;
+}
+
+.omnivalt-settings-news__changelog-toolbar h3 {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  margin: 0;
+  font-size: 22px;
+  font-size: clamp(20px, 2.3cqw, 27px);
+  line-height: 1.15;
+}
+
+.omnivalt-settings-news__changelog-back {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-height: 36px;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.omnivalt-settings-news__changelog-back .dashicons {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.omnivalt-settings-news__changelog-content {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.omnivalt-settings-news__changelog-content h3 {
+  margin: 24px 0 10px;
+  font-size: 18px;
+  line-height: 1.25;
+}
+
+.omnivalt-settings-news__changelog-content ul {
+  margin: 0 0 20px;
+  padding-inline-start: 24px;
+  list-style: disc outside;
+}
+
+.omnivalt-settings-news__changelog-content li {
+  display: list-item;
+  margin: 0 0 7px;
+  padding-inline-start: 2px;
+}
+
+.omnivalt-settings-news__changelog-content li::marker {
+  color: var(--omniva-news-accent);
+}
+
+@media (max-width: 680px) {
+  #omnivalt-settings-news {
+    inset: 8px 8px auto;
+    width: auto;
+    height: min(88vh, calc(100vh - 62px));
+    height: min(98dvh, calc(100dvh - 8px));
+    margin: 0;
+  }
+
+  .omnivalt-settings-news__layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .omnivalt-settings-news__intro {
+    padding: 14px 68px 14px 16px;
+  }
+
+  .omnivalt-settings-news__version {
+    margin-top: 4px;
+  }
+
+  .omnivalt-settings-news__brand-art {
+    display: none;
+  }
+
+  .omnivalt-settings-news__changelog-open {
+    margin-inline: 0 auto;
+  }
+
+  .omnivalt-settings-news__dismiss {
+    top: 12px;
+    right: 12px;
+  }
+
+  .omnivalt-settings-news__close {
+    min-width: 35px;
+    min-height: 35px;
+    border-radius: 50%;
+    border: 2px solid black;
+  }
+
+  .omnivalt-settings-news__updates {
+    margin-top: 0;
+    padding-top: 18px;
+  }
+
+  .omnivalt-settings-news__changelog {
+    margin-top: 0;
+    padding-top: 0;
+  }
+
+  .omnivalt-settings-news__changelog-toolbar {
+    padding: 8px 0 5px;
+  }
 }

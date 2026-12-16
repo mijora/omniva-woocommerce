@@ -24,6 +24,26 @@ class OmnivaLt_Emails
 		$this->WC_mailer->send( $recipient, $subject, $content, $headers );
 	}
 
+	public function send_tracking_alert( $order, $recipient, $events ) {
+		if ( ! $order instanceof WC_Order || ! is_string($recipient) || '' === trim($recipient) || ! is_array($events) || empty($events) ) {
+			return false;
+		}
+
+		$subject = sprintf(__('Omniva tracking alert for order #%s', 'omnivalt'), $order->get_order_number());
+		$template = 'admin-tracking-alert.php';
+		$content = wc_get_template_html($template, array(
+			'order' => $order,
+			'tracking_events' => $events,
+			'email_heading' => $subject,
+			'sent_to_admin' => true,
+			'plain_text' => false,
+			'email' => $this->WC_mailer,
+		), '', $this->get_file_template_dir($template));
+		$headers = "Content-Type: text/html; charset=UTF-8\r\n";
+
+		return $this->WC_mailer->send($recipient, $subject, $content, $headers);
+	}
+
 	private function email_createdlabel( $order_id, $heading = false, $variables = array() ) {
 		$template = 'customer-created_label.php';
 

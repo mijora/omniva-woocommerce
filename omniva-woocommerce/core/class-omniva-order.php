@@ -82,7 +82,7 @@ class OmnivaLt_Omniva_Order
         return OmnivaLt_Wc_Order::get_meta($order_id, $meta_keys['terminal_id']);
     }
 
-    public static function set_barcodes( $order_id, $barcodes )
+    public static function set_barcodes( $order_id, $barcodes, $reconcile_tracking = true )
     {
         if ( empty($barcodes) ) {
             $barcodes = '';
@@ -92,7 +92,16 @@ class OmnivaLt_Omniva_Order
         }
 
         $meta_keys = OmnivaLt_Core::get_configs('meta_keys');
-        return OmnivaLt_Wc_Order::update_meta($order_id, $meta_keys['barcodes'], $barcodes);
+        $saved = OmnivaLt_Wc_Order::update_meta($order_id, $meta_keys['barcodes'], $barcodes);
+        if ( $saved && $reconcile_tracking ) {
+            try {
+                $order_id = $order_id instanceof WC_Order ? $order_id->get_id() : $order_id;
+                OmnivaLt_Tracking_Sync::reconcile_order_barcodes($order_id);
+            } catch ( \Throwable $e ) {
+                // Tracking index or scheduling failures cannot undo the saved order metadata.
+            }
+        }
+        return $saved;
     }
 
     public static function get_barcodes( $order_id )

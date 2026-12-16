@@ -196,8 +196,65 @@ jQuery(function($) {
       'lp': 'letter_post'
     };
 
-    function toggleRows($checkbox, fieldsSelector) {
-      $root.find(fieldsSelector).closest('tr').toggleClass('hidden', !$checkbox.is(':checked'));
+    function prepareSettingsGroupRows($rows) {
+      $rows.each(function() {
+        var $row = $(this);
+        var $checkbox = $row.find('input[type="checkbox"]').first();
+
+        $row.addClass('omniva-settings-group__row');
+
+        if ($checkbox.length) {
+          $row.addClass('omniva-settings-group__row--toggle');
+          return;
+        }
+
+        if ($row.find('fieldset.field-debug, [data-tracking-rule-builder]').length) {
+          $row.addClass('omniva-settings-group__row--wide');
+          return;
+        }
+
+        $row.addClass('omniva-settings-group__row--control');
+
+        var $title = $row.children('th.titledesc').first();
+        var $description = $row
+          .children('td.forminp')
+          .children('fieldset')
+          .children('.omniva-field__desc')
+          .first();
+        var $control = $row.find('select, input:not([type="hidden"]), textarea').first();
+
+        if ($title.length && $description.length && !$description.parent().is($title)) {
+          var descriptionId = $description.attr('id') || '';
+          var controlId = $control.attr('id') || '';
+
+          if (!descriptionId && controlId) {
+            descriptionId = controlId + '-description';
+            $description.attr('id', descriptionId);
+          }
+
+          if (descriptionId && $control.length) {
+            var describedBy = $control.attr('aria-describedby') || '';
+
+            if ((' ' + describedBy + ' ').indexOf(' ' + descriptionId + ' ') === -1) {
+              $control.attr('aria-describedby', $.trim(describedBy + ' ' + descriptionId));
+            }
+          }
+
+          $description.appendTo($title);
+        }
+      });
+    }
+
+    function toggleRows($checkbox, fieldsSelector, options) {
+      var $rows = $root.find(fieldsSelector).closest('tr');
+
+      if (options && options.settingsGroup) {
+        var $groupRows = options.settingsGroupSelector ? $rows.has(options.settingsGroupSelector) : $rows;
+
+        prepareSettingsGroupRows($groupRows);
+      }
+
+      $rows.toggleClass('hidden', !$checkbox.is(':checked'));
     }
 
     function refreshMethodRows($checkbox) {
@@ -214,7 +271,8 @@ jQuery(function($) {
 
       $root.find('input[id^="woocommerce_omnivalt_method_"]').each(function() {
         var $checkbox = $(this);
-        var methodKey = $checkbox.closest('[data-omniva-method-group]').attr('data-method-key');
+        var $group = $checkbox.closest('[data-omniva-method-group]');
+        var methodKey = $group.attr('data-method-key');
         var methodAvailable = false;
 
         $.each(availableMethods, function(countryCode, countryMethods) {
@@ -229,6 +287,7 @@ jQuery(function($) {
         }
 
         $checkbox.prop('disabled', !methodAvailable);
+        $group.prop('hidden', !methodAvailable);
         refreshMethodRows($checkbox);
       });
 
@@ -257,7 +316,10 @@ jQuery(function($) {
       var showDeveloperFields = window.location.hash.slice(1) === 'dev';
 
       if ($debug.length) {
-        toggleRows($debug, '.omniva_debug');
+        toggleRows($debug, '.omniva_debug', {
+          settingsGroup: true,
+          settingsGroupSelector: '.omniva_debug:not(.omniva_dev)'
+        });
       }
 
       $root.find('.omniva_dev').closest('tr').toggleClass('hidden', !debugEnabled || !showDeveloperFields);
@@ -267,8 +329,146 @@ jQuery(function($) {
       var $autoLabels = $root.find('#woocommerce_omnivalt_auto_generate_labels');
 
       if ($autoLabels.length) {
-        toggleRows($autoLabels, '.omniva_auto_labels');
+        toggleRows($autoLabels, '.omniva_auto_labels', { settingsGroup: true });
       }
+    }
+
+    function refreshTrackingAutomationFields() {
+      var $trackingAutomation = $root.find('#woocommerce_omnivalt_tracking_auto_status_enabled');
+
+      if ($trackingAutomation.length) {
+        toggleRows($trackingAutomation, '.omniva_tracking_auto', { settingsGroup: true });
+      }
+      refreshLabelStatusNotice();
+    }
+
+    function refreshLabelStatusNotice() {
+      var $trackingAutomation = $root.find('#woocommerce_omnivalt_tracking_auto_status_enabled');
+      var $ruleRows = $root.find('[data-tracking-rule-rows]');
+      if (!$trackingAutomation.length || !$ruleRows.length) {
+        return;
+      }
+
+      var hasRegisteredRule = $ruleRows.children('[data-tracking-rule-row]').filter(function() {
+        var $row = $(this);
+        return $row.find('select[data-rule-field="shipment_status"]').val() === 'registered' &&
+          Boolean($row.find('select[data-rule-field="target"]').val());
+      }).length > 0;
+
+      $root.find('.omnivalt-label-status-overridden').toggleClass('hidden', !$trackingAutomation.is(':checked') || !hasRegisteredRule);
+    }
+
+    function initializeTrackingRuleBuilders() {
+      $root.find('[data-tracking-rule-builder]').each(function() {
+        var $builder = $(this);
+        var $rows = $builder.find('[data-tracking-rule-rows]').first();
+        var $template = $builder.find('template[data-tracking-rule-template]').first();
+        var $addButton = $builder.find('[data-tracking-rule-add]').first();
+        var rowSelector = '[data-tracking-rule-row]';
+
+        if (!$rows.length || !$template.length || !$addButton.length) {
+          return;
+        }
+
+        var $initialRows = $rows.children(rowSelector);
+
+        function refreshRuleRows() {
+          var usedStatuses = {};
+          var $statusSelects = $rows.find('select[data-rule-field="shipment_status"]');
+          var totalStatuses = parseInt($builder.attr('data-tracking-status-count'), 10) || 0;
+          var hasIncompleteRule = false;
+
+          $statusSelects.each(function() {
+            var $row = $(this).closest(rowSelector);
+
+            if (this.value) {
+              usedStatuses[this.value] = true;
+            }
+            if (!this.value || !$row.find('select[data-rule-field="target"]').val()) {
+              hasIncompleteRule = true;
+            }
+          });
+
+          $statusSelects.each(function() {
+            var selectedStatus = this.value;
+            var $select = $(this);
+
+            $select.find('option').each(function() {
+              var optionStatus = this.value;
+              var isUsedElsewhere = optionStatus && usedStatuses[optionStatus] && optionStatus !== selectedStatus;
+
+              $(this).prop('disabled', Boolean(isUsedElsewhere));
+            });
+
+            $select.attr('data-status', $select.find('option:selected').attr('data-status') || '');
+          });
+
+          $rows.find('select[data-rule-field="target"]').each(function() {
+            var $select = $(this);
+
+            $select.attr('data-status', $select.find('option:selected').attr('data-status') || '');
+          });
+
+          $addButton.prop('disabled', hasIncompleteRule || Object.keys(usedStatuses).length >= totalStatuses);
+          refreshLabelStatusNotice();
+        }
+
+        function getNextRowIndex() {
+          var nextIndex = 0;
+
+          $rows.find(rowSelector).each(function() {
+            var rowIndex = parseInt($(this).attr('data-rule-index'), 10);
+
+            if (!isNaN(rowIndex)) {
+              nextIndex = Math.max(nextIndex, rowIndex + 1);
+            }
+          });
+
+          return nextIndex;
+        }
+
+        $builder.on('change', 'select[data-rule-field="shipment_status"], select[data-rule-field="target"]', refreshRuleRows);
+        $builder.on('click', '[data-tracking-rule-add]', function() {
+          if (this.disabled) {
+            return;
+          }
+
+          var nextIndex = getNextRowIndex();
+          var rowMarkup = $template.html().replace(/__index__/g, String(nextIndex));
+          var $newRow = $(rowMarkup);
+
+          $rows.append($newRow);
+          refreshRuleRows();
+          $newRow.find('select[data-rule-field="shipment_status"]').trigger('focus');
+          $root.trigger('omnivaltSettingsChanged');
+        });
+        $builder.on('click', '[data-tracking-rule-remove]', function() {
+          $(this).closest(rowSelector).remove();
+          refreshRuleRows();
+          $root.trigger('omnivaltSettingsChanged');
+        });
+
+        $builder.data('omnivaltTrackingRulesReset', function() {
+          $rows.children(rowSelector).detach();
+          $rows.append($initialRows);
+          refreshRuleRows();
+        });
+
+        refreshRuleRows();
+      });
+    }
+
+    function refreshTrackingAlertFields() {
+      var $master = $root.find('#woocommerce_omnivalt_tracking_alerts_enabled');
+
+      if ($master.length) {
+        toggleRows($master, '.omniva_tracking_alert_event', { settingsGroup: true });
+      }
+
+      var hasEnabledAlert = $master.is(':checked') && $root.find('.omniva_tracking_alert_event:checked').length > 0;
+      var $recipientRow = $root.find('.omniva_tracking_alert_recipient').closest('tr');
+      prepareSettingsGroupRows($recipientRow);
+      $recipientRow.toggleClass('hidden', !hasEnabledAlert);
     }
 
     function refreshFreeShippingField($checkbox) {
@@ -306,11 +506,16 @@ jQuery(function($) {
     refreshPluginState();
     refreshDebugFields();
     refreshAutoLabelFields();
+    refreshTrackingAutomationFields();
+    initializeTrackingRuleBuilders();
+    refreshTrackingAlertFields();
     refreshLayout();
 
     $root.on('change', '#woocommerce_omnivalt_enabled', refreshPluginState);
     $root.on('change', '#woocommerce_omnivalt_debug_mode', refreshDebugFields);
     $root.on('change', '#woocommerce_omnivalt_auto_generate_labels', refreshAutoLabelFields);
+    $root.on('change', '#woocommerce_omnivalt_tracking_auto_status_enabled', refreshTrackingAutomationFields);
+    $root.on('change', '#woocommerce_omnivalt_tracking_alerts_enabled, .omniva_tracking_alert_event', refreshTrackingAlertFields);
     $root.on('change', '#woocommerce_omnivalt_api_country', function() {
       refreshApiCountryMethods();
       refreshLayout();
@@ -1565,6 +1770,13 @@ jQuery(function($) {
         }
       });
 
+      $form.find('[data-tracking-rule-builder]').each(function() {
+        var resetTrackingRules = $(this).data('omnivaltTrackingRulesReset');
+
+        if ($.isFunction(resetTrackingRules)) {
+          resetTrackingRules();
+        }
+      });
       $form.find('.prices-table > table').each(function() {
         var resetPrices = $(this).data('omnivaltPricesReset');
 

@@ -5,9 +5,15 @@ if ( ! defined('ABSPATH') ) {
 
 $page_data = isset($page_data) && is_array($page_data) ? $page_data : array();
 $shipping_settings = isset($page_data['shipping_settings']) ? $page_data['shipping_settings'] : false;
+$show_tracking_controls = ! empty($page_data['show_tracking_controls']);
+$tracking_status = isset($page_data['tracking_status']) && is_array($page_data['tracking_status']) ? $page_data['tracking_status'] : array();
+$tracking_rows = $page_data['tracking_rows'] ?? array();
+$order_details = $page_data['order_details'] ?? array();
 $configs = isset($page_data['configs']) && is_array($page_data['configs']) ? $page_data['configs'] : array();
 $page_params = isset($page_data['page_params']) && is_array($page_data['page_params']) ? $page_data['page_params'] : array();
 $orders_data = isset($page_data['orders_data']) && is_array($page_data['orders_data']) ? $page_data['orders_data'] : array();
+$date_errors = $orders_data['date_errors'] ?? array();
+$shipment_status_error = ! empty($orders_data['shipment_status_error']);
 $selected_orders = isset($page_data['selected_orders']) && is_array($page_data['selected_orders']) ? $page_data['selected_orders'] : array();
 $selected_order_has_barcodes = isset($page_data['selected_order_has_barcodes']) && is_array($page_data['selected_order_has_barcodes']) ? $page_data['selected_order_has_barcodes'] : array();
 $sender_info_complete = ! empty($page_data['sender_info_complete']);
@@ -55,19 +61,51 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
           <span aria-hidden="true">/</span>
           <span><?php esc_html_e('Omniva', 'omnivalt'); ?></span>
         </div>
-        <h1><?php esc_html_e('Omniva delivery', 'omnivalt'); ?></h1>
+        <h1><?php esc_html_e('Omniva Shipments', 'omnivalt'); ?></h1>
         <p><?php esc_html_e('Manage Omniva shipments, address cards and courier collection in one place.', 'omnivalt'); ?></p>
       </div>
       <?php if ( $shipping_settings ) : ?>
-        <button id="omniva-call-btn" class="button omnivalt-manifest-page__courier-action" type="button">
-          <svg class="omnivalt-manifest-page__truck-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h11v11H3V5zm12 4h3l3 3v4h-2a2 2 0 0 1-4 0h-1V9zm2 2v3h2.5L18 11h-1zm-10 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm10 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" fill="currentColor" /></svg>
-          <?php esc_html_e('Call Omniva courier', 'omnivalt'); ?>
-        </button>
+        <div class="omnivalt-manifest-page__header-actions">
+          <button id="omniva-call-btn" class="button omnivalt-manifest-page__courier-action" type="button">
+            <svg class="omnivalt-manifest-page__truck-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 5h11v11H3V5zm12 4h3l3 3v4h-2a2 2 0 0 1-4 0h-1V9zm2 2v3h2.5L18 11h-1zm-10 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm10 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" fill="currentColor" /></svg>
+            <span class="omnivalt-manifest-page__action-label--full"><?php esc_html_e('Call Omniva courier', 'omnivalt'); ?></span>
+            <span class="omnivalt-manifest-page__action-label--compact"><?php esc_html_e('Call courier', 'omnivalt'); ?></span>
+          </button>
+          <?php if ( $show_tracking_controls ) : ?>
+            <?php $tracking_cooldown = $tracking_status['retry_after'] > 0; ?>
+            <div class="omnivalt-tracking-controls">
+              <button type="button" class="button omnivalt-manifest-page__button omnivalt-manifest-page__button--secondary" id="omnivalt-tracking-sync" aria-label="<?php esc_attr_e('Update shipment statuses', 'omnivalt'); ?>" data-retry-after="<?php echo esc_attr($tracking_status['retry_after']); ?>" data-tooltip="<?php esc_attr_e('Shipment statuses can be updated once per minute.', 'omnivalt'); ?>" <?php disabled($tracking_status['preparing']); ?><?php if ( $tracking_status['preparing'] ) : ?> data-tracking-preparing="true"<?php endif; ?><?php if ( $tracking_cooldown ) : ?> aria-disabled="true" aria-describedby="omnivalt-tracking-cooldown-help"<?php endif; ?>>
+                <span class="omnivalt-tracking-sync-label omnivalt-tracking-sync-label--full"><?php esc_html_e('Update shipment statuses', 'omnivalt'); ?></span>
+                <span class="omnivalt-tracking-sync-label omnivalt-tracking-sync-label--compact"><?php esc_html_e('Update statuses', 'omnivalt'); ?></span>
+                <span id="omnivalt-tracking-updated" role="status" data-last-success="<?php echo esc_attr($tracking_status['last_success']); ?>"><?php echo esc_html($tracking_status['label']); ?></span>
+              </button>
+              <span id="omnivalt-tracking-cooldown-help" class="screen-reader-text"><?php esc_html_e('Shipment statuses can be updated once per minute.', 'omnivalt'); ?></span>
+            </div>
+          <?php endif; ?>
+        </div>
       <?php endif; ?>
     </header>
   <?php if ( ! $shipping_settings ) : ?>
     <?php echo wp_kses_post( OmnivaLt_Helper::build_notice( sprintf( esc_html__('Please configure the plugin on %s.', 'omnivalt'), '<a href="' . esc_url( OmnivaLt_Settings_Page::get_page_url() ) . '">' . esc_html__('Omniva settings page', 'omnivalt') . '</a>' ), 'error', 'Omniva' ) ); ?>
   <?php else : ?>
+      <?php if ( $show_tracking_controls ) : ?>
+        <div class="omnivalt-tracking-notices"><?php
+          if ( $tracking_status['error'] ) : ?><div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-failure"><p><?php esc_html_e('Shipment status synchronization has been failing for more than 24 hours.', 'omnivalt'); ?></p><?php
+            if ( ! empty($tracking_status['failure_message']) ) : ?><p><?php echo esc_html($tracking_status['failure_message']); ?></p><?php endif;
+          ?></div><?php endif;
+          if ( ! empty($tracking_status['recovery_message']) ) : ?><div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-recovery-failure"><p role="status"><?php echo esc_html($tracking_status['recovery_message']); ?></p></div><?php endif;
+          if ( $tracking_status['gap'] ) : ?>
+            <div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-gap" data-gap-id="<?php echo esc_attr($tracking_status['gap_id']); ?>">
+              <p>
+                <?php esc_html_e('Shipment tracking was not synchronized for more than 30 days. Some historical events may be missing.', 'omnivalt'); ?>
+                <?php if ( '' !== $tracking_status['gap_id'] ) : ?>
+                  <button type="button" class="button-link omnivalt-tracking-dismiss"><?php esc_html_e('Dismiss', 'omnivalt'); ?></button>
+                <?php endif; ?>
+              </p>
+            </div>
+          <?php endif;
+        ?></div>
+      <?php endif; ?>
       <?php if ( ! empty($current_courier_calls) ) : ?>
         <section class="call-courier-container omnivalt-manifest-page__scheduled-card">
           <div class="omnivalt-manifest-page__scheduled-heading">
@@ -179,8 +217,8 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
 
       <section class="table-container omnivalt-manifest-page__orders-card">
         <?php $row_label_action_forms = array(); ?>
-        <form id="filter-form" class="" action="<?php echo esc_url(OmnivaLt_Manifest::page_make_link(array('action' => $orders_data['action']))); ?>" method="POST">
-          <?php wp_nonce_field('omnivalt_labels', 'omnivalt_labels_nonce'); ?>
+        <?php $filter_url = OmnivaLt_Manifest::page_make_link('all_orders' === $orders_data['action'] ? array() : array('action' => $orders_data['action'])); ?>
+        <form id="filter-form" class="" action="<?php echo esc_url($filter_url); ?>" method="POST">
           <div id="omnivalt-manifest-page__filters" class="omnivalt-manifest-page__filters" role="dialog" aria-label="<?php esc_attr_e('Filters', 'omnivalt'); ?>">
             <button id="omnivalt-manifest-page__filter-close" type="button" class="omnivalt-manifest-page__filter-close" aria-label="<?php esc_attr_e('Close filters', 'omnivalt'); ?>">
               <span class="dashicons dashicons-no-alt" aria-hidden="true"></span>
@@ -206,18 +244,40 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
                 <?php endforeach; ?>
               </select>
             </div>
+            <div class="omnivalt-manifest-page__filter-field">
+              <label for="filter_shipment_status"><?php esc_html_e('Shipment Status', 'omnivalt'); ?></label>
+              <select name="filter_shipment_status" id="filter_shipment_status">
+                <option value="-1"><?php echo esc_html(_x('All', 'All status', 'omnivalt')); ?></option>
+                <?php foreach ( OmnivaLt_Manifest_Page::tracking_labels() as $status_key => $status ) : ?>
+                  <option value="<?php echo esc_attr($status_key); ?>" <?php selected($status_key, $orders_data['filters']['shipment_status']); ?>><?php echo esc_html($status); ?></option>
+                <?php endforeach; ?>
+              </select>
+            </div>
             <?php if ($manifest_enabled) : ?>
               <div class="omnivalt-manifest-page__filter-field omnivalt-manifest-page__filter-field--date">
-                <label><?php esc_html_e('Manifest date', 'omnivalt'); ?></label>
-                <div class="datetimepicker">
-                  <input name="filter_start_date" type="text" id="datetimepicker1" data-date-format="YYYY-MM-DD" value="<?php echo esc_attr($orders_data['filters']['start_date']); ?>" placeholder="<?php esc_attr_e('From', 'omnivalt'); ?>" autocomplete="off" />
-                  <input name="filter_end_date" type="text" id="datetimepicker2" data-date-format="YYYY-MM-DD" value="<?php echo esc_attr($orders_data['filters']['end_date']); ?>" placeholder="<?php esc_attr_e('To', 'omnivalt'); ?>" autocomplete="off" />
+                <label for="filter_manifest_date"><?php esc_html_e('Manifest date', 'omnivalt'); ?></label>
+                <input type="button" id="filter_manifest_date" value="<?php esc_attr_e('Select date range', 'omnivalt'); ?>" hidden aria-controls="manifest-date-range" aria-expanded="false" />
+                <div id="manifest-date-range" class="omnivalt-manifest-page__date-range">
+                  <div>
+                    <label for="filter_start_date"><?php esc_html_e('From', 'omnivalt'); ?></label>
+                    <input name="filter_start_date" type="text" id="filter_start_date" data-date-format="YYYY-MM-DD" value="<?php echo esc_attr($orders_data['filters']['start_date']); ?>" placeholder="YYYY-MM-DD" autocomplete="off"<?php if ( ! empty($date_errors['start_date']) ) : ?> aria-invalid="true" aria-describedby="omnivalt-start-date-error"<?php endif; ?> />
+                    <?php if ( ! empty($date_errors['start_date']) ) : ?>
+                      <p id="omnivalt-start-date-error" class="omnivalt-manifest-page__date-error"><?php esc_html_e('Enter a valid date in YYYY-MM-DD format.', 'omnivalt'); ?></p>
+                    <?php endif; ?>
+                  </div>
+                  <div>
+                    <label for="filter_end_date"><?php esc_html_e('To', 'omnivalt'); ?></label>
+                    <input name="filter_end_date" type="text" id="filter_end_date" data-date-format="YYYY-MM-DD" value="<?php echo esc_attr($orders_data['filters']['end_date']); ?>" placeholder="YYYY-MM-DD" autocomplete="off"<?php if ( ! empty($date_errors['end_date']) ) : ?> aria-invalid="true" aria-describedby="omnivalt-end-date-error"<?php endif; ?> />
+                    <?php if ( ! empty($date_errors['end_date']) ) : ?>
+                      <p id="omnivalt-end-date-error" class="omnivalt-manifest-page__date-error"><?php esc_html_e('Enter a valid date in YYYY-MM-DD format.', 'omnivalt'); ?></p>
+                    <?php endif; ?>
+                  </div>
                 </div>
               </div>
             <?php endif; ?>
             <div class="omnivalt-manifest-page__filter-actions">
               <button class="button omnivalt-manifest-page__button omnivalt-manifest-page__button--primary" type="submit"><?php esc_html_e('Filter', 'omnivalt'); ?></button>
-              <button id="clear_filter_btn" class="button omnivalt-manifest-page__button omnivalt-manifest-page__button--text" type="button"><?php esc_html_e('Reset', 'omnivalt'); ?></button>
+              <a id="clear_filter_btn" class="button omnivalt-manifest-page__button omnivalt-manifest-page__button--text" href="<?php echo esc_url($filter_url); ?>"><?php esc_html_e('Reset', 'omnivalt'); ?></a>
             </div>
           </div>
           <table class="wp-list-table widefat fixed striped posts">
@@ -244,7 +304,7 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
               <?php $date_tracker = false; ?>
               <?php foreach ( $orders_data['orders'] as $order ) : ?>
                 <?php
-                $order_data = OmnivaLt_Wc_Order::get_data($order->get_id());
+                $order_data = $order_details[$order->get_id()];
                 $barcodes = $order_data->omniva->barcodes;
                 $order_has_barcodes = false;
                 if ( is_array($barcodes) ) {
@@ -347,6 +407,9 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
                       <?php if ( ! empty($barcodes) ) : ?>
                         <?php foreach ( $barcodes as $barcode ) : ?>
                           <?php do_action('print_omniva_tracking_url', $barcode, $shipping_settings['shop_countrycode']); ?>
+                          <?php if ( $show_tracking_controls && is_string($barcode) ) : ?>
+                            <?php OmnivaLt_Manifest_Page::tracking_button($order_data->id, $barcode, $tracking_rows[$barcode] ?? null); ?>
+                          <?php endif; ?>
                         <?php endforeach; ?>
                       <?php endif; ?>
                       <?php $error = $order_data->omniva->error; ?>
@@ -406,8 +469,14 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
                 <tr class="omnivalt-manifest-page__empty-row">
                   <td colspan="<?php echo $manifest_enabled ? 9 : 8; ?>" class="omnivalt-manifest-page__empty-cell">
                     <div class="omnivalt-manifest-page__empty-state">
-                      <img src="<?php echo esc_url(OMNIVALT_URL . 'assets/img/admin/smile.svg'); ?>" alt="" aria-hidden="true" />
-                      <p><?php esc_html_e('No orders found', 'woocommerce'); ?></p>
+                      <?php if ( $date_errors ) : ?>
+                        <p role="alert"><?php esc_html_e('Check the manifest date range and apply the filters again.', 'omnivalt'); ?></p>
+                      <?php elseif ( $shipment_status_error ) : ?>
+                        <p role="alert"><?php esc_html_e('Could not apply the shipment status filter. Please try again.', 'omnivalt'); ?></p>
+                      <?php else : ?>
+                        <img src="<?php echo esc_url(OMNIVALT_URL . 'assets/img/admin/smile.svg'); ?>" alt="" aria-hidden="true" />
+                        <p><?php esc_html_e('No orders found', 'woocommerce'); ?></p>
+                      <?php endif; ?>
                     </div>
                   </td>
                 </tr>
@@ -423,16 +492,7 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
           <?php endif; ?>
         </form>
         <?php foreach ( $row_label_action_forms as $row_label_action_form ) : ?>
-          <?php
-          $label_print_url = add_query_arg(array(
-            'action' => 'omnivalt_labels',
-            'post' => $row_label_action_form['order_id'],
-            'process' => 'print',
-            'inline' => '1',
-            'omnivalt_labels_nonce' => wp_create_nonce('omnivalt_labels'),
-          ), admin_url('admin-post.php'));
-          ?>
-          <form id="<?php echo esc_attr($row_label_action_form['id']); ?>" action="<?php echo esc_url($label_print_url); ?>" method="POST" target="_blank">
+          <form id="<?php echo esc_attr($row_label_action_form['id']); ?>" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" method="POST" target="_blank">
             <input type="hidden" name="action" value="omnivalt_labels" />
             <input type="hidden" name="post" value="<?php echo esc_attr((string) $row_label_action_form['order_id']); ?>" />
             <input type="hidden" name="inline" value="1" />
@@ -560,44 +620,6 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
       </div>
       <!--/ Modal Carier call-->
 
-      <script>
-        jQuery('document').ready(function($) {
-          // "From" date picker
-          $('#datetimepicker1').datetimepicker({
-            pickTime: false,
-            useCurrent: false
-          });
-          // "To" date picker
-          $('#datetimepicker2').datetimepicker({
-            pickTime: false,
-            useCurrent: false
-          });
-
-          // Set limits depending on date picker selections
-          $("#datetimepicker1").on("dp.change", function(e) {
-            $('#datetimepicker2').data("DateTimePicker").setMinDate(e.date);
-          });
-          $("#datetimepicker2").on("dp.change", function(e) {
-            $('#datetimepicker1').data("DateTimePicker").setMaxDate(e.date);
-          });
-
-          // Pass on filters to pagination links
-          $('.tablenav-pages').on('click', 'a', function(e) {
-            e.preventDefault();
-            var form = document.getElementById('filter-form');
-            form.action = e.target.href;
-            form.submit();
-          });
-
-          // Filter cleanup and page reload
-          $('#clear_filter_btn').on('click', function(e) {
-            e.preventDefault();
-            $('#filter_id, #filter_customer, #filter_barcode, #datetimepicker1, #datetimepicker2').val('');
-            $('#filter_status').val('-1');
-            document.getElementById('filter-form').submit();
-          });
-        });
-      </script>
   <?php endif; ?>
   </div>
 </div>

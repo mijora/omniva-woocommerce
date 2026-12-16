@@ -176,6 +176,11 @@ class OmnivaLt_Settings_Page
           'section' => 'debug',
           'tab' => 'advanced',
         ),
+        'data_retention' => array(
+          'type' => 'settings',
+          'section' => 'data_retention',
+          'tab' => 'advanced',
+        ),
       ),
     );
   }
@@ -560,6 +565,7 @@ class OmnivaLt_Settings_Page
       'manifest' => 'media-spreadsheet',
       'pickup' => 'location-alt',
       'debug' => 'admin-tools',
+      'data_retention' => 'database',
     );
   }
 

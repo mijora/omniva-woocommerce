@@ -9,6 +9,9 @@ class OmnivaLt_Core
     self::load_classes();
     self::load_pre_init_hooks();
     OmnivaLt_Cronjob::register_activation_hooks();
+    register_activation_hook(self::$main_file_path, array('OmnivaLt_Tracking_Sync', 'activate'));
+    register_activation_hook(self::$main_file_path, array('OmnivaLt_Admin_Whats_New', 'activate'));
+    register_deactivation_hook(self::$main_file_path, array('OmnivaLt_Tracking_Sync', 'deactivate'));
 
     add_action('init', function() {
       if ( ! self::allow_activate_plugin() ) {
@@ -37,7 +40,7 @@ class OmnivaLt_Core
   {
     $error_prefix = __('Omniva plugin not working', 'omnivalt');
 
-    if ( version_compare(PHP_VERSION, '7.0.0', '<') ) {
+    if ( version_compare(PHP_VERSION, OMNIVALT_MIN_PHP_VERSION, '<') ) {
       OmnivaLt_Helper::add_msg(__('The website is using too low a PHP version', 'omnivalt'), 'error', $error_prefix);
       return false;
     }
@@ -316,6 +319,17 @@ class OmnivaLt_Core
     $folder_css = '/assets/css/';
     
     wp_enqueue_style('omnivalt_admin_global', plugins_url($folder_css . 'omniva_admin_global.css', self::$main_file_path), array(), OMNIVALT_VERSION);
+
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The page only selects admin assets and is checked against exact slugs below.
+    $page = isset($_GET['page']) && is_string($_GET['page']) ? wp_unslash($_GET['page']) : '';
+    if ( in_array($page, array(
+      OmnivaLt_Admin_Navigation::MENU_SLUG,
+      OmnivaLt_Admin_Navigation::SETTINGS_PAGE_SLUG,
+      OmnivaLt_Admin_Navigation::MANIFEST_PAGE_SLUG,
+    ), true) && current_user_can('manage_woocommerce') ) {
+      wp_enqueue_script('omnivalt_admin_global', plugins_url('assets/js/omniva_admin_global.js', self::$main_file_path), array(), OMNIVALT_VERSION, true);
+      wp_localize_script('omnivalt_admin_global', 'omnivaltWhatsNew', OmnivaLt_Admin_Whats_New::get_script_data());
+    }
   }
 
   /**
@@ -473,10 +487,15 @@ class OmnivaLt_Core
     require_once $core_dir . 'api/' . 'class-api-omx-international.php';
     require_once $core_dir . 'class-product.php';
     require_once $core_dir . 'class-cronjob.php';
+    require_once $core_dir . 'class-tracking-storage.php';
+    require_once $core_dir . 'class-tracking-sync.php';
+    require_once $core_dir . 'class-tracking-automations.php';
+    require_once $core_dir . 'api/class-api-omx-tracking.php';
     require_once $core_dir . 'class-terminals.php';
     require_once $core_dir . 'class-manifest.php';
     require_once $core_dir . 'admin/' . 'class-admin-page-assets.php';
     require_once $core_dir . 'admin/' . 'class-admin-navigation.php';
+    require_once $core_dir . 'admin/' . 'class-admin-whats-new.php';
     require_once $core_dir . 'admin/' . 'class-manifest-page.php';
     require_once $core_dir . 'admin/' . 'class-settings-page.php';
     require_once $core_dir . 'class-order.php';
@@ -556,6 +575,20 @@ class OmnivaLt_Core
 
   private static function load_launch_hooks()
   {
+    add_action('action_scheduler_before_process_queue', array('OmnivaLt_Tracking_Sync', 'initialize_schedule'));
+    add_action(OmnivaLt_Tracking_Sync::HOOK, array('OmnivaLt_Tracking_Sync', 'run'));
+    add_action(OmnivaLt_Tracking_Sync::LINKS_HOOK, array('OmnivaLt_Tracking_Sync', 'fill_links'));
+    add_filter('posts_where', array('OmnivaLt_Tracking_Sync', 'fill_links_cpt_where'), 10, 2);
+    add_action(OmnivaLt_Tracking_Sync::RETRY_ORDER_HOOK, array('OmnivaLt_Tracking_Sync', 'retry_order_links'), 10, 5);
+    add_action(OmnivaLt_Tracking_Sync::QUEUE_CLEANUP_HOOK, array('OmnivaLt_Tracking_Sync', 'run_queue_cleanup'), 10, 2);
+    add_action(OmnivaLt_Tracking_Automations::ALERTS_HOOK, array('OmnivaLt_Tracking_Automations', 'run_alert_job'), 10, 0);
+    add_action('add_option_woocommerce_omnivalt_settings', array('OmnivaLt_Tracking_Sync', 'ensure_scheduled'), 10, 0);
+    add_action('update_option_woocommerce_omnivalt_settings', array('OmnivaLt_Tracking_Sync', 'ensure_scheduled'), 10, 0);
+    add_action('wp_ajax_omnivalt_tracking', array('OmnivaLt_Manifest_Page', 'tracking_request'));
+    add_action('wp_ajax_omnivalt_load_whats_new', array('OmnivaLt_Admin_Whats_New', 'load'));
+    add_action('wp_ajax_omnivalt_dismiss_whats_new', array('OmnivaLt_Admin_Whats_New', 'dismiss'));
+    add_action('woocommerce_delete_order', array('OmnivaLt_Tracking_Sync', 'delete_order'));
+    add_action('deleted_post', array('OmnivaLt_Tracking_Sync', 'delete_legacy_order'), 10, 2);
     OmnivaLt_Compat_Wpo_Pdf_Invoices::register_hooks();
     add_action('wp_enqueue_scripts', array('OmnivaLt_Core', 'load_front_scripts'), 99);
     add_action('omniva_admin_manifest_head', array('OmnivaLt_Manifest', 'load_admin_scripts'));
@@ -605,6 +638,8 @@ class OmnivaLt_Core
     add_filter('admin_post_omnivalt_call_courier', array('OmnivaLt_Labels', 'post_call_courier_actions'));
     add_filter('admin_post_omnivalt_cancel_courier', array('OmnivaLt_Labels', 'post_cancel_courier_actions'));
     add_filter('woocommerce_order_data_store_cpt_get_orders_query', array('OmnivaLt_Manifest', 'handle_custom_query_var'), 10, 2);
+    add_filter('posts_where', array('OmnivaLt_Manifest', 'shipment_status_cpt_where'), 10, 2);
+    add_filter('woocommerce_orders_table_query_clauses', array('OmnivaLt_Manifest', 'shipment_status_hpos_clauses'), 10, 3);
     add_filter('woocommerce_package_rates', array('OmnivaLt_Order', 'restrict_shipping_methods_by_cats'), 10, 1);
     add_filter('woocommerce_package_rates', array('OmnivaLt_Order', 'restrict_shipping_methods_by_shipclass'), 10, 1);
     add_filter('woocommerce_package_rates', array('OmnivaLt_Order', 'remove_picapac_without_terminal'), PHP_INT_MAX, 1);
