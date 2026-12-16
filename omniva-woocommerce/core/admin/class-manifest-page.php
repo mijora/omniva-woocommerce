@@ -401,6 +401,11 @@ class OmnivaLt_Manifest_Page
     if ( false === $row || ! is_array($history) ) {
       wp_send_json_error($error, 500);
     }
+    $base_event = $row['state']['history_base']['event'] ?? null;
+    if ( is_array($base_event) && is_string($base_event['event_code'] ?? null) ) {
+      array_unshift($history, $base_event);
+    }
+
     $events = array();
     foreach ( $history as $event ) {
       if ( ! is_array($event) || ! isset($event['event_code']) || ! is_string($event['event_code']) ) {

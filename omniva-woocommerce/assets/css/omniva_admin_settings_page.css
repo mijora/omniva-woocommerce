@@ -319,6 +319,12 @@ body[class*='_page_omnivalt-settings'].omnivalt-settings-sidebar-open {
   box-shadow: none;
 }
 
+#omnivalt-settings-root
+  .omnivalt-settings-page__card[data-settings-card='data_retention'] {
+  border-color: var(--omniva-error-line);
+  background: var(--omniva-error-soft);
+}
+
 #omnivalt-settings-root .omnivalt-settings-page__sidebar {
   position: fixed;
   top: 140px;
@@ -511,6 +517,11 @@ body[class*='_page_omnivalt-settings'].omnivalt-settings-sidebar-open {
   font-size: 13px;
   font-weight: 500;
   line-height: 1.6;
+}
+
+#omnivalt-settings-root .omnivalt-settings-page__retention-warning {
+  color: var(--omniva-error);
+  font-weight: 600;
 }
 
 #omnivalt-settings-root .omnivalt-settings-page__card-body {

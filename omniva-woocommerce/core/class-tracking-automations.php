@@ -12,7 +12,7 @@ class OmnivaLt_Tracking_Automations
   private const ALERT_RETRY_DELAYS = array(300, 1800, 7200, 21600);
   private const ALERT_SEND_LIMIT = 10;
   private const ALERT_TIME_BUDGET = 20;
-  private const QUEUE_TTL = 14 * DAY_IN_SECONDS;
+  const QUEUE_TTL = 14 * DAY_IN_SECONDS;
 
   public static function alerts_enabled( $settings )
   {

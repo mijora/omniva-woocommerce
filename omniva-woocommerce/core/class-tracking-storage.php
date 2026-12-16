@@ -465,7 +465,89 @@ class OmnivaLt_Tracking_Storage
       $event = end($events);
       return is_array($event) ? $event : array();
     }
-    return isset($state['event_id']) ? $state : array();
+    $base_event = $state['history_base']['event'] ?? null;
+    return is_array($base_event) ? $base_event : (isset($state['event_id']) ? $state : array());
+  }
+
+  /** Compact one page of states and return its continuation, or an empty array when done. */
+  public function compact_history_page( $days, $after )
+  {
+    $account = $after['account'] ?? '';
+    $barcode = $after['barcode'] ?? '';
+    if ( ! empty($after) && (!$this->valid_account($account) || ! self::valid_barcode($barcode)) ) {
+      return array();
+    }
+
+    $limit = 100;
+    $rows = $this->db->get_results($this->db->prepare(
+      "SELECT account, barcode, shipment_status, revision,
+        CASE WHEN shipment_status IN ('delivered', 'returned', 'cancelled') THEN state ELSE NULL END AS state
+      FROM {$this->states_table}
+      WHERE account > %s OR (account = %s AND barcode > %s)
+      ORDER BY account, barcode LIMIT %d",
+      $account,
+      $account,
+      $barcode,
+      $limit + 1
+    ), ARRAY_A);
+    if ( '' !== $this->db->last_error || empty($rows) || ! is_array($rows) ) {
+      return array();
+    }
+
+    $now = time();
+    $before = $now - $days * DAY_IN_SECONDS;
+    $recent_import = $now - OmnivaLt_Tracking_Automations::QUEUE_TTL;
+    $page = array_slice($rows, 0, $limit);
+    foreach ( $page as $row ) {
+      if ( ! is_string($row['state']) ) {
+        continue;
+      }
+      $state = json_decode($row['state'], true);
+      if ( ! is_array($state) || ! empty($state['returning']) || ! empty($state['warnings'])
+        || (int) ($state['history_imported_at'] ?? 0) > $recent_import
+        || ! self::history_is_older_than($state['events'] ?? array(), $before) ) {
+        continue;
+      }
+      $event = self::latest_event($state);
+      if ( false === OmnivaLt_Tracking_Sync::event_id($event['event_id'] ?? null) || ! is_string($event['event_code'] ?? null) ) {
+        continue;
+      }
+      $state['history_base'] = array(
+        'shipment_status' => $row['shipment_status'],
+        'event' => array(
+          'event_id' => $event['event_id'],
+          'event_code' => $event['event_code'],
+          'event_date' => $event['event_date'],
+        ),
+      );
+      $state['shipment_status'] = $row['shipment_status'];
+      $state['events'] = array();
+      $this->write_result($row['account'], $row['barcode'], $state, (string) $row['revision'], true);
+    }
+    if ( count($rows) > $limit ) {
+      $last = end($page);
+      return array('account' => $last['account'], 'barcode' => $last['barcode']);
+    }
+    return array();
+  }
+
+  private static function history_is_older_than( $events, $before )
+  {
+    if ( ! is_array($events) || empty($events) ) {
+      return false;
+    }
+    foreach ( $events as $event ) {
+      $date = $event['event_date'] ?? null;
+      if ( ! is_string($date) || 1 !== preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/D', $date) ) {
+        return false;
+      }
+      $parsed = date_parse($date);
+      $timestamp = strtotime(! empty($parsed['is_localtime']) ? $date : $date . ' UTC');
+      if ( false === $timestamp || ! empty($parsed['warning_count']) || ! empty($parsed['error_count']) || $timestamp >= $before ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static function state_event_id( $state )
@@ -504,7 +586,7 @@ class OmnivaLt_Tracking_Storage
   }
 
   /** True is saved, null means the revision or link changed, false is a write error. */
-  public function write_result( $account, $barcode, $state, $revision )
+  public function write_result( $account, $barcode, $state, $revision, $history_compaction = false )
   {
     $barcode = self::normalize_barcode($barcode);
     if ( ! $this->valid_account($account) || false === $barcode || ! is_array($state) ) {
@@ -522,7 +604,7 @@ class OmnivaLt_Tracking_Storage
     if ( null !== $revision && (! is_string($revision) || ! preg_match('/^[0-9]+$/D', $revision)) ) {
       return false;
     }
-    return $this->with_lock($this->link_state_lock, 1, function() use ($account, $barcode, $encoded, $status, $last_event_id, $revision) {
+    return $this->with_lock($this->link_state_lock, 1, function() use ($account, $barcode, $encoded, $status, $last_event_id, $revision, $history_compaction) {
       $linked = $this->lock_condition() . " AND EXISTS (SELECT 1 FROM {$this->links_table} WHERE barcode = %s)";
       if ( null === $revision ) {
         $query = $this->db->prepare(
@@ -531,9 +613,14 @@ class OmnivaLt_Tracking_Storage
           $account, $barcode, $encoded, $status, $last_event_id, $barcode
         );
       } else {
+        $no_pending = $history_compaction ? $this->db->prepare(
+          " AND NOT EXISTS (SELECT 1 FROM {$this->pending_table} WHERE account = %s AND barcode = %s)",
+          $account,
+          $barcode
+        ) : '';
         $query = $this->db->prepare(
           "UPDATE {$this->states_table} SET state = %s, shipment_status = %s, last_event_id = NULLIF(%s, ''), revision = revision + 1
-          WHERE account = %s AND barcode = %s AND revision = %s AND {$linked}",
+          WHERE account = %s AND barcode = %s AND revision = %s AND {$linked}{$no_pending}",
           $encoded, $status, $last_event_id, $account, $barcode, $revision, $barcode
         );
       }

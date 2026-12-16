@@ -167,6 +167,11 @@ $settings_script_class = wp_script_is('omnivalt_admin_settings_page', 'enqueued'
                   <?php if ( $card['description'] ) : ?>
                     <p class="omnivalt-settings-page__card-subtitle"><?php echo esc_html($card['description']); ?></p>
                   <?php endif; ?>
+                  <?php if ( 'data_retention' === $card['section_key'] ) : ?>
+                    <p class="omnivalt-settings-page__card-subtitle omnivalt-settings-page__retention-warning">
+                      <?php esc_html_e('Deleted tracking data cannot be restored.', 'omnivalt'); ?>
+                    </p>
+                  <?php endif; ?>
                 </div>
               </div>
               <div class="omnivalt-settings-page__card-body">

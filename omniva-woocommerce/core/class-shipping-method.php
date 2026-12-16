@@ -592,6 +592,28 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'title' => __('Logged communications with API', 'omnivalt'),
         'class' => 'omniva_debug'
       );
+      $fields['hr_data_retention'] = array(
+        'type' => 'hr',
+        'title' => __('Data retention', 'omnivalt'),
+      );
+      $fields['delete_tracking_data_on_uninstall'] = array(
+        'title' => __('Delete tracking data on uninstall', 'omnivalt'),
+        'type' => 'checkbox',
+        'description' => __('Deleting the plugin in WordPress permanently removes its tracking history, sync data and queues. WooCommerce orders, shipment barcodes and Omniva settings are kept.', 'omnivalt'),
+        'default' => 'yes',
+      );
+      $fields['tracking_history_retention'] = array(
+        'title' => __('Tracking history retention', 'omnivalt'),
+        'type' => 'select',
+        'description' => __('For finished shipments, this period starts at the last tracking event. Detailed history is deleted after the period ends. The latest status, last event date and barcode are kept. A shorter period also applies to existing history.', 'omnivalt'),
+        'options' => array(
+          '30' => __('30 days', 'omnivalt'),
+          '60' => __('60 days', 'omnivalt'),
+          '90' => __('90 days', 'omnivalt'),
+          'unlimited' => __('Unlimited', 'omnivalt'),
+        ),
+        'default' => OmnivaLt_Tracking_Sync::DEFAULT_HISTORY_RETENTION,
+      );
       $fields['hr_end'] = array(
         'type' => 'hr',
       );
@@ -1105,6 +1127,14 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
       }
 
       return $this->get_option($key, '');
+    }
+
+    public function validate_tracking_history_retention_field( $key, $value )
+    {
+      if ( is_string($value) && in_array($value, OmnivaLt_Tracking_Sync::HISTORY_RETENTION_VALUES, true) ) {
+        return $value;
+      }
+      return $this->get_option($key);
     }
 
     public function validate_tracking_status_rules_field( $key, $value )

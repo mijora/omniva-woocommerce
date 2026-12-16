@@ -8,8 +8,11 @@ class OmnivaLt_Tracking_Sync
   const LINKS_HOOK = 'omnivalt_tracking_fill_links';
   const RETRY_ORDER_HOOK = 'omnivalt_tracking_retry_order_links';
   const QUEUE_CLEANUP_HOOK = 'omnivalt_tracking_cleanup_queue';
+  const DEFAULT_HISTORY_RETENTION = '90';
+  const HISTORY_RETENTION_VALUES = array('30', '60', self::DEFAULT_HISTORY_RETENTION, 'unlimited');
   private const LINKS_OPTION = 'omnivalt_tracking_links_v1';
   private const LINK_RECOVERY_OPTION = 'omnivalt_tracking_link_recovery';
+  private const RETRY_GENERATION_OPTION = 'omnivalt_tracking_retry_generation';
   private const STATE_OPTION_PREFIX = 'omnivalt_tracking_sync_';
   private const QUEUE_CLEANUP_PAGE_SIZE = 20;
   private const LINK_RECOVERY_FAILURE_LIMIT = 3;
@@ -316,11 +319,38 @@ class OmnivaLt_Tracking_Sync
     wp_unschedule_hook(self::QUEUE_CLEANUP_HOOK);
   }
 
-  /** Walk account options in bounded pages even when no OMX account is configured. */
-  public static function run_queue_cleanup( $after = '' )
+  /** Run independent maintenance pages even when no OMX account is configured. */
+  public static function run_queue_cleanup( $after = '', $history_after = array() )
+  {
+    if ( is_array($history_after) && ('' === $after || false === $after) ) {
+      self::cleanup_history($history_after);
+    }
+    if ( is_string($after) ) {
+      self::cleanup_account_queues($after);
+    }
+  }
+
+  private static function cleanup_history( $after )
+  {
+    $settings = OmnivaLt_Core::get_settings();
+    $retention = $settings['tracking_history_retention'] ?? self::DEFAULT_HISTORY_RETENTION;
+    if ( 'unlimited' === $retention || ! in_array($retention, self::HISTORY_RETENTION_VALUES, true) ) {
+      return;
+    }
+    $storage = self::storage();
+    if ( ! $storage->exists() ) {
+      return;
+    }
+    $next = $storage->compact_history_page((int) $retention, $after);
+    if ( ! empty($next) ) {
+      wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::QUEUE_CLEANUP_HOOK, array(false, $next));
+    }
+  }
+
+  private static function cleanup_account_queues( $after )
   {
     global $wpdb;
-    if ( ! is_string($after) || ('' !== $after && 0 !== strpos($after, self::STATE_OPTION_PREFIX)) ) {
+    if ( '' !== $after && 0 !== strpos($after, self::STATE_OPTION_PREFIX) ) {
       return;
     }
     // The Options API cannot list keys by prefix. Fetch a fresh page of names without reading their values.
@@ -344,7 +374,7 @@ class OmnivaLt_Tracking_Sync
       }
     }
     if ( count($names) > count($page) ) {
-      wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::QUEUE_CLEANUP_HOOK, array(end($page)));
+      wp_schedule_single_event(time() + MINUTE_IN_SECONDS, self::QUEUE_CLEANUP_HOOK, array(end($page), false));
     }
   }
 
@@ -754,10 +784,18 @@ class OmnivaLt_Tracking_Sync
       return;
     }
     $registration = is_array($registration) ? $registration : array();
+    $generation = $registration['generation'] ?? null;
+    if ( null !== $generation && (! is_string($generation) || '' === $generation || $generation !== get_option(self::RETRY_GENERATION_OPTION)) ) {
+      return;
+    }
+    if ( null === $generation ) {
+      // Older jobs may refresh links from the order, but cannot replay a saved registration after uninstall.
+      $registration = array();
+    }
     try {
       $account = true === $deleted ? false : self::account();
       // Only retry registration for the original account and barcodes still present on the order.
-      $registration_dates = $account && $account['id'] === ($registration['account'] ?? null) && is_array($registration['dates'] ?? null)
+      $registration_dates = null !== $generation && $account && $account['id'] === ($registration['account'] ?? null) && is_array($registration['dates'] ?? null)
         ? $registration['dates']
         : array();
       if ( self::with_order_lock($order_id, function() use ($account, $order_id, $deleted, $registration_dates) {
@@ -844,6 +882,15 @@ class OmnivaLt_Tracking_Sync
     $args = true === $deleted ? array($order_id, $attempt, true) : array($order_id, $attempt);
     $cron_args = array($order_id, $attempt, true === $deleted, true);
     if ( ! empty($registration) ) {
+      $generation = $registration['generation'] ?? get_option(self::RETRY_GENERATION_OPTION);
+      if ( ! is_string($generation) || '' === $generation ) {
+        add_option(self::RETRY_GENERATION_OPTION, wp_generate_uuid4(), '', false);
+        $generation = get_option(self::RETRY_GENERATION_OPTION);
+        if ( ! is_string($generation) || '' === $generation ) {
+          return false;
+        }
+      }
+      $registration['generation'] = $generation;
       $args = array($order_id, $attempt, true === $deleted, false, $registration);
       $cron_args[] = $registration;
     }
@@ -1031,6 +1078,11 @@ class OmnivaLt_Tracking_Sync
     }
     $history = array();
     $new_event_ids = array();
+    $base = $state['history_base'] ?? null;
+    $base_id = self::event_id($base['event']['event_id'] ?? null);
+    if ( null !== $base && (false === $base_id || ! is_string($base['shipment_status'] ?? null)) ) {
+      return false;
+    }
     foreach ( $stored as $event ) {
       if ( ! is_array($event) || ! isset($event['event_id'], $event['event_code'])
         || ! is_string($event['event_id']) || false === self::event_id($event['event_id'])
@@ -1040,6 +1092,9 @@ class OmnivaLt_Tracking_Sync
       $history[$event['event_id']] = $event;
     }
     foreach ( $events as $event ) {
+      if ( false !== $base_id && self::compare_ids($event['event_id'], $base_id) <= 0 ) {
+        continue;
+      }
       if ( ! isset($history[$event['event_id']]) ) {
         $history[$event['event_id']] = $event;
         $new_event_ids[$event['event_id']] = true;
@@ -1052,6 +1107,9 @@ class OmnivaLt_Tracking_Sync
 
     // Replay in ID order so an older pending event can change the latest status and warnings.
     $summary = ! empty($state['registered_locally']) ? array('registered_locally' => true, 'shipment_status' => 'registered') : array();
+    if ( null !== $base ) {
+      $summary['shipment_status'] = $base['shipment_status'];
+    }
     foreach ( $history as $event ) {
       $before = self::state_change_snapshot($summary);
       $summary = self::reduce_event($summary, $event['event_code']);
@@ -1065,6 +1123,14 @@ class OmnivaLt_Tracking_Sync
       }
     }
     $summary['events'] = $history;
+    if ( null !== $base ) {
+      $summary['history_base'] = $base;
+    }
+    if ( ! empty($new_event_ids) ) {
+      $summary['history_imported_at'] = time();
+    } elseif ( isset($state['history_imported_at']) ) {
+      $summary['history_imported_at'] = $state['history_imported_at'];
+    }
     return $summary;
   }
 
