@@ -3,6 +3,15 @@ class OmnivaLt_Admin_Whats_New
 {
   private const SEEN_OPTION = 'omnivalt_whats_new_seen_version';
 
+  public static function activate()
+  {
+    // An existing settings option identifies a returning store even when its value is empty.
+    $missing = new \stdClass();
+    if ( $missing === get_option('woocommerce_omnivalt_settings', $missing) ) {
+      add_option(self::SEEN_OPTION, OMNIVALT_WHATS_NEW_VERSION, '', false);
+    }
+  }
+
   /** @phpstan-impure */
   private static function is_pending()
   {
@@ -31,8 +40,6 @@ class OmnivaLt_Admin_Whats_New
 
   private static function get_changelog_html()
   {
-    // The plugin bootstrap defines this path via plugin_dir_path(), which PHPStan cannot resolve here.
-    // @phpstan-ignore constant.notFound
     $changelog_path = OMNIVALT_DIR . 'changelog.txt';
     if ( ! is_readable($changelog_path) ) {
       return false;
@@ -134,8 +141,6 @@ class OmnivaLt_Admin_Whats_New
     }
 
     ob_start();
-    // The plugin bootstrap defines the path via plugin_dir_path(), which PHPStan cannot resolve in the staged scan.
-    // @phpstan-ignore constant.notFound
     include OMNIVALT_DIR . 'templates/admin/settings-news.php';
     $html = ob_get_clean();
 

@@ -9,6 +9,7 @@ class OmnivaLt_Tracking_Automations
   private const STATUS_ACTION_LIMIT = 50;
   private const STATUS_TIME_BUDGET = 20.0;
   private const STATUS_CURSOR_KEY = 'tracking_status_next_action';
+  private const ALERT_TYPES = array('returning', 'missing', 'stopped');
   private const ALERT_RETRY_DELAYS = array(300, 1800, 7200, 21600);
   private const ALERT_SEND_LIMIT = 10;
   private const ALERT_TIME_BUDGET = 20;
@@ -16,17 +17,18 @@ class OmnivaLt_Tracking_Automations
 
   public static function alerts_enabled( $settings )
   {
-    if ( ! is_array($settings) ) {
-      return false;
-    }
-    if ( array_key_exists('tracking_alerts_enabled', $settings) ) {
-      return 'yes' === $settings['tracking_alerts_enabled'];
+    return is_array($settings) && 'yes' === ($settings['tracking_alerts_enabled'] ?? null);
+  }
+
+  private static function enabled_alert_types( $settings )
+  {
+    if ( ! self::alerts_enabled($settings) ) {
+      return array();
     }
 
-    // Preserve existing alert selections until the master switch is saved.
-    return 'yes' === ($settings['tracking_alert_returning'] ?? null)
-      || 'yes' === ($settings['tracking_alert_missing'] ?? null)
-      || 'yes' === ($settings['tracking_alert_stopped'] ?? null);
+    return array_filter(self::ALERT_TYPES, static function( $type ) use ( $settings ) {
+      return 'yes' === ($settings['tracking_alert_' . $type] ?? null);
+    });
   }
 
   public static function default_rules()
@@ -86,7 +88,7 @@ class OmnivaLt_Tracking_Automations
     $settings = OmnivaLt_Core::get_settings();
     $settings = is_array($settings) ? $settings : array();
     $auto_enabled = isset($settings['tracking_auto_status_enabled']) && 'yes' === $settings['tracking_auto_status_enabled'];
-    $alerts_enabled = self::alerts_enabled($settings);
+    $enabled_alert_types = self::enabled_alert_types($settings);
     $rules = self::normalize_rules(isset($settings['tracking_status_rules']) ? $settings['tracking_status_rules'] : self::default_rules());
     $storage = OmnivaLt_Tracking_Sync::storage();
     $queued = array();
@@ -120,7 +122,7 @@ class OmnivaLt_Tracking_Automations
         );
       }
 
-      $alert_types = $alerts_enabled ? self::transition_alerts($settings, $before, $after) : array();
+      $alert_types = empty($enabled_alert_types) ? array() : self::transition_alerts($enabled_alert_types, $before, $after);
       if ( null === $status_action && empty($alert_types) ) {
         continue;
       }
@@ -524,6 +526,11 @@ class OmnivaLt_Tracking_Automations
     if ( empty($actions) ) {
       return true;
     }
+    $settings = OmnivaLt_Core::get_settings();
+    if ( ! is_array($settings) ) {
+      return false;
+    }
+    $enabled_alert_types = self::enabled_alert_types($settings);
     $ready = array();
     $available = true;
     $now = time();
@@ -533,6 +540,13 @@ class OmnivaLt_Tracking_Automations
         continue;
       }
       if ( self::queue_entry_expired($action, $now) ) {
+        $ready[$action_key] = array();
+        continue;
+      }
+      $alert_types = array_filter($action['alerts'], static function( $type ) use ( $enabled_alert_types ) {
+        return in_array($type, $enabled_alert_types, true);
+      });
+      if ( empty($alert_types) ) {
         $ready[$action_key] = array();
         continue;
       }
@@ -566,15 +580,13 @@ class OmnivaLt_Tracking_Automations
         continue;
       }
       $events = array();
-      foreach ( $action['alerts'] as $type ) {
-        if ( is_string($type) && isset(self::alert_labels()[$type]) ) {
-          $events[hash('sha256', $barcode . ':' . $type)] = array(
-            'barcode' => $barcode,
-            'type' => $type,
-            'event_id' => $event_id,
-            'queued_at' => $action['queued_at'],
-          );
-        }
+      foreach ( $alert_types as $type ) {
+        $events[hash('sha256', $barcode . ':' . $type)] = array(
+          'barcode' => $barcode,
+          'type' => $type,
+          'event_id' => $event_id,
+          'queued_at' => $action['queued_at'],
+        );
       }
       $ready[$action_key] = array('order_id' => $order_id, 'events' => $events);
     }
@@ -662,10 +674,10 @@ class OmnivaLt_Tracking_Automations
     return OmnivaLt_Tracking_Sync::storage()->with_lock($lock, 0, $operation);
   }
 
-  private static function expire_queue( $account_id, $include_actions )
+  private static function expire_queue( $account_id, $include_actions, ?array $enabled_alert_types = null )
   {
     $now = time();
-    return OmnivaLt_Tracking_Sync::update_state($account_id, function( $state ) use ( $now, $include_actions ) {
+    return OmnivaLt_Tracking_Sync::update_state($account_id, function( $state ) use ( $now, $include_actions, $enabled_alert_types ) {
       $unexpired = static function( $entry ) use ( $now ) {
         return ! self::queue_entry_expired($entry, $now);
       };
@@ -676,15 +688,19 @@ class OmnivaLt_Tracking_Automations
       if ( ! isset($state[self::ALERT_BATCHES_KEY]) || ! is_array($state[self::ALERT_BATCHES_KEY]) ) {
         return $state;
       }
+      // Only a sender with readable settings may discard now-disabled alert types.
+      $sendable = static function( $entry ) use ( $unexpired, $enabled_alert_types ) {
+        return $unexpired($entry) && (null === $enabled_alert_types || in_array($entry['type'] ?? null, $enabled_alert_types, true));
+      };
       foreach ( $state[self::ALERT_BATCHES_KEY] as $key => $batch ) {
-        $events = array_filter((array) ($batch['events'] ?? array()), $unexpired);
+        $events = array_filter((array) ($batch['events'] ?? array()), $sendable);
         if ( empty($events) ) {
           unset($state[self::ALERT_BATCHES_KEY][$key]);
           continue;
         }
         $state[self::ALERT_BATCHES_KEY][$key]['events'] = $events;
         if ( isset($batch['sending']) ) {
-          $claimed = array_filter((array) ($batch['sending']['events'] ?? array()), $unexpired);
+          $claimed = array_filter((array) ($batch['sending']['events'] ?? array()), $sendable);
           if ( empty($claimed) ) {
             unset($state[self::ALERT_BATCHES_KEY][$key]['sending']);
           } else {
@@ -722,7 +738,9 @@ class OmnivaLt_Tracking_Automations
   private static function send_alert_batches( $account_id )
   {
     global $wpdb;
-    $state = self::expire_queue($account_id, false);
+    $settings = OmnivaLt_Core::get_settings();
+    $enabled_alert_types = is_array($settings) ? self::enabled_alert_types($settings) : null;
+    $state = self::expire_queue($account_id, false, $enabled_alert_types);
     if ( false === $state ) {
       self::schedule_alert_job(time() + MINUTE_IN_SECONDS);
       return;
@@ -731,16 +749,8 @@ class OmnivaLt_Tracking_Automations
     if ( empty($batches) ) {
       return;
     }
-    $settings = OmnivaLt_Core::get_settings();
     if ( ! is_array($settings) ) {
       self::schedule_alert_job(time() + HOUR_IN_SECONDS);
-      return;
-    }
-    if ( array_key_exists('tracking_alerts_enabled', $settings) && ! self::alerts_enabled($settings) ) {
-      OmnivaLt_Tracking_Sync::update_state($account_id, function( $state ) {
-        unset($state[self::ALERT_BATCHES_KEY]);
-        return $state;
-      });
       return;
     }
     $recipient = self::tracking_alert_recipients($settings);
@@ -848,7 +858,7 @@ class OmnivaLt_Tracking_Automations
       }
       $barcode = OmnivaLt_Tracking_Storage::normalize_barcode($event['barcode'] ?? null);
       $type = isset($event['type']) && is_string($event['type']) ? $event['type'] : '';
-      if ( false === $barcode || ! isset(self::alert_labels()[$type]) || ! in_array($barcode, $linked, true) ) {
+      if ( false === $barcode || ! in_array($type, self::ALERT_TYPES, true) || ! in_array($barcode, $linked, true) ) {
         continue;
       }
       if ( ! array_key_exists($barcode, $rows) ) {
@@ -960,7 +970,7 @@ class OmnivaLt_Tracking_Automations
     }
   }
 
-  private static function transition_alerts( $settings, $before, $after )
+  private static function transition_alerts( $enabled_alert_types, $before, $after )
   {
     $alerts = array();
     $before_status = isset($before['shipment_status']) && is_string($before['shipment_status']) ? $before['shipment_status'] : '';
@@ -968,12 +978,11 @@ class OmnivaLt_Tracking_Automations
     $before_warnings = isset($before['warnings']) && is_array($before['warnings']) ? $before['warnings'] : array();
     $after_warnings = isset($after['warnings']) && is_array($after['warnings']) ? $after['warnings'] : array();
 
-    if ( 'returning' !== $before_status && 'returning' === $after_status && ! empty($settings['tracking_alert_returning']) && 'yes' === $settings['tracking_alert_returning'] ) {
+    if ( 'returning' !== $before_status && 'returning' === $after_status && in_array('returning', $enabled_alert_types, true) ) {
       $alerts[] = 'returning';
     }
     foreach ( array('missing', 'stopped') as $warning ) {
-      $setting_key = 'tracking_alert_' . $warning;
-      if ( empty($before_warnings[$warning]) && ! empty($after_warnings[$warning]) && ! empty($settings[$setting_key]) && 'yes' === $settings[$setting_key] ) {
+      if ( empty($before_warnings[$warning]) && ! empty($after_warnings[$warning]) && in_array($warning, $enabled_alert_types, true) ) {
         $alerts[] = $warning;
       }
     }
@@ -987,37 +996,32 @@ class OmnivaLt_Tracking_Automations
       return false === $recipients ? '' : $recipients;
     }
 
-    $source = $settings['tracking_alert_recipient_source'] ?? '';
     $raw = '';
-    if ( is_string($source) && 'admin_email' === sanitize_key($source) ) {
-      $raw = get_option('admin_email', '');
-    } else {
-      // Keep the saved-recipient fallback when the WooCommerce mailer is unavailable.
-      /** @var mixed $woocommerce */
-      $woocommerce = function_exists('WC') ? WC() : null;
-      if ( is_object($woocommerce) && method_exists($woocommerce, 'mailer') ) {
-        $mailer = $woocommerce->mailer();
-        if ( is_object($mailer) && method_exists($mailer, 'get_emails') ) {
-          foreach ( $mailer->get_emails() as $email ) {
-            $email_id = '';
-            if ( is_object($email) && isset($email->id) ) {
-              $email_id = $email->id;
-            } elseif ( is_object($email) && is_callable(array($email, 'get_id')) ) {
-              $email_id = $email->get_id();
-            }
-            if ( 'new_order' === $email_id && is_callable(array($email, 'get_recipient')) ) {
-              $raw = $email->get_recipient();
-              break;
-            }
+    /** @var mixed $woocommerce */
+    $woocommerce = function_exists('WC') ? WC() : null;
+    if ( is_object($woocommerce) && method_exists($woocommerce, 'mailer') ) {
+      $mailer = $woocommerce->mailer();
+      if ( is_object($mailer) && method_exists($mailer, 'get_emails') ) {
+        foreach ( $mailer->get_emails() as $email ) {
+          $email_id = '';
+          if ( is_object($email) && isset($email->id) ) {
+            $email_id = $email->id;
+          } elseif ( is_object($email) && is_callable(array($email, 'get_id')) ) {
+            $email_id = $email->get_id();
+          }
+          if ( 'new_order' === $email_id && is_callable(array($email, 'get_recipient')) ) {
+            $raw = $email->get_recipient();
+            break;
           }
         }
       }
-      if ( '' === $raw ) {
-        $email_settings = get_option('woocommerce_new_order_settings', array());
-        $raw = is_array($email_settings) && isset($email_settings['recipient']) && is_string($email_settings['recipient'])
-          ? $email_settings['recipient']
-          : '';
-      }
+    }
+    if ( '' === $raw ) {
+      // Keep the saved-recipient fallback when the WooCommerce mailer is unavailable.
+      $email_settings = get_option('woocommerce_new_order_settings', array());
+      $raw = is_array($email_settings) && isset($email_settings['recipient']) && is_string($email_settings['recipient'])
+        ? $email_settings['recipient']
+        : '';
     }
     $recipients = self::normalize_alert_recipient_emails($raw, false);
     return false === $recipients ? '' : $recipients;
@@ -1045,15 +1049,6 @@ class OmnivaLt_Tracking_Automations
       $recipients[$recipient] = $recipient;
     }
     return implode(', ', array_values($recipients));
-  }
-
-  private static function alert_labels()
-  {
-    return array(
-      'returning' => __('Shipment returning', 'omnivalt'),
-      'missing' => __('Shipment not found in parcel machine', 'omnivalt'),
-      'stopped' => __('Shipment movement stopped', 'omnivalt'),
-    );
   }
 
   private static function prune_completed_actions( &$sync )

@@ -441,7 +441,9 @@ class OmnivaLt_Manifest_Page
     if ( ! is_array($state) || empty($state['gap']) ) {
       return '';
     }
-    return isset($state['gap_id']) && is_string($state['gap_id']) && '' !== $state['gap_id'] ? $state['gap_id'] : 'legacy';
+    return isset($state['gap_id']) && is_string($state['gap_id']) && 1 === preg_match('/^[a-f0-9]{64}$/D', $state['gap_id'])
+      ? $state['gap_id']
+      : '';
   }
 
   public static function tracking_sync_status( $account )
@@ -472,7 +474,7 @@ class OmnivaLt_Manifest_Page
         : '',
       'preparing' => false,
       'retry_after' => OmnivaLt_Tracking_Sync::manual_retry_after($state),
-      'gap' => '' !== $gap_id && $gap_id !== get_option('omnivalt_tracking_dismissed_gap_' . $account['id'], ''),
+      'gap' => ! empty($state['gap']) && ('' === $gap_id || $gap_id !== get_option('omnivalt_tracking_dismissed_gap_' . $account['id'], '')),
       'gap_id' => $gap_id,
       'complete' => empty($state['in_progress']),
     );

@@ -38,6 +38,7 @@ class OmnivaLt_Tracking_Sync
   public static function activate()
   {
     if ( get_option(self::LINKS_OPTION, array()) ) {
+      // A rollback can register address cards without tracking links while leaving the index progress intact.
       update_option(self::LINK_RECOVERY_OPTION, wp_generate_uuid4(), false);
     }
     self::ensure_scheduled();

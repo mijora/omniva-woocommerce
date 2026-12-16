@@ -396,7 +396,7 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
         'title' => __('Send email when selected shipment events occur', 'omnivalt'),
         'type' => 'checkbox',
         'description' => __('Choose which shipment events send an email alert to the store team.', 'omnivalt'),
-        'default' => OmnivaLt_Tracking_Automations::alerts_enabled(OmnivaLt_Core::get_settings()) ? 'yes' : 'no',
+        'default' => 'no',
       );
       $fields['tracking_alert_returning'] = array(
         'title' => __('Shipment starts returning', 'omnivalt'),
@@ -1139,52 +1139,35 @@ if ( ! class_exists('Omnivalt_Shipping_Method') ) {
 
     public function validate_tracking_status_rules_field( $key, $value )
     {
-      if ( ! is_array($value) ) {
+      if ( ! is_array($value) || ! in_array($value['conditions_present'] ?? null, array('1', 1), true)
+        || (array_key_exists('conditions', $value) && ! is_array($value['conditions'])) ) {
         $current = $this->get_option($key, wp_json_encode(OmnivaLt_Tracking_Automations::default_rules()));
-        return is_string($current) ? $current : wp_json_encode(OmnivaLt_Tracking_Automations::default_rules());
+        return is_string($current) ? $current : wp_json_encode(OmnivaLt_Tracking_Automations::normalize_rules($current));
       }
 
       $order_statuses = OmnivaLt_Wc_Order::get_all_statuses();
       $tracking_statuses = OmnivaLt_Tracking_Sync::status_labels();
-      $rules = OmnivaLt_Tracking_Automations::normalize_rules(array());
-
-      if ( ! empty($value['conditions_present']) ) {
-        $conditions = isset($value['conditions']) && is_array($value['conditions']) ? $value['conditions'] : array();
-        $used_statuses = array();
-        foreach ( $conditions as $condition ) {
-          if ( ! is_array($condition) || ! isset($condition['shipment_status']) || ! is_string($condition['shipment_status']) ) {
-            continue;
-          }
-          $tracking_status = sanitize_key(wp_unslash($condition['shipment_status']));
-          if ( ! isset($tracking_statuses[$tracking_status]) || isset($used_statuses[$tracking_status]) ) {
-            continue;
-          }
-          $used_statuses[$tracking_status] = true;
-
-          $target = isset($condition['target']) && is_string($condition['target']) ? sanitize_key(wp_unslash($condition['target'])) : '';
-          if ( '' === $target || ! isset($order_statuses[$target]) ) {
-            continue;
-          }
-          $scope = isset($condition['scope']) && is_string($condition['scope']) ? sanitize_key(wp_unslash($condition['scope'])) : '';
-          if ( ! in_array($scope, array('any', 'all'), true) ) {
-            $scope = $rules[$tracking_status]['scope'];
-          }
-          $rules[$tracking_status] = array('target' => $target, 'scope' => $scope);
+      $rules = OmnivaLt_Tracking_Automations::default_rules();
+      $used_statuses = array();
+      foreach ( $value['conditions'] ?? array() as $condition ) {
+        if ( ! is_array($condition) || ! isset($condition['shipment_status']) || ! is_string($condition['shipment_status']) ) {
+          continue;
         }
-      } else {
-        // Keep accepting the previous status-keyed shape for integrations and older saved values.
-        foreach ( $tracking_statuses as $tracking_status => $label ) {
-          $rule = isset($value[$tracking_status]) && is_array($value[$tracking_status]) ? $value[$tracking_status] : array();
-          $target = isset($rule['target']) && is_string($rule['target']) ? sanitize_key(wp_unslash($rule['target'])) : '';
-          $scope = isset($rule['scope']) && is_string($rule['scope']) ? sanitize_key(wp_unslash($rule['scope'])) : '';
-          if ( '' !== $target && ! isset($order_statuses[$target]) ) {
-            $target = '';
-          }
-          if ( ! in_array($scope, array('any', 'all'), true) ) {
-            $scope = $rules[$tracking_status]['scope'];
-          }
-          $rules[$tracking_status] = array('target' => $target, 'scope' => $scope);
+        $tracking_status = sanitize_key(wp_unslash($condition['shipment_status']));
+        if ( ! isset($tracking_statuses[$tracking_status]) || isset($used_statuses[$tracking_status]) ) {
+          continue;
         }
+        $used_statuses[$tracking_status] = true;
+
+        $target = isset($condition['target']) && is_string($condition['target']) ? sanitize_key(wp_unslash($condition['target'])) : '';
+        if ( '' === $target || ! isset($order_statuses[$target]) ) {
+          continue;
+        }
+        $scope = isset($condition['scope']) && is_string($condition['scope']) ? sanitize_key(wp_unslash($condition['scope'])) : '';
+        if ( ! in_array($scope, array('any', 'all'), true) ) {
+          $scope = $rules[$tracking_status]['scope'];
+        }
+        $rules[$tracking_status] = array('target' => $target, 'scope' => $scope);
       }
 
       $encoded = wp_json_encode($rules);

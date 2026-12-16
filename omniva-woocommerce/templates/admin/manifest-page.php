@@ -94,7 +94,16 @@ $manifest_script_class = wp_script_is('omniva_manifest', 'enqueued') ? '' : ' is
             if ( ! empty($tracking_status['failure_message']) ) : ?><p><?php echo esc_html($tracking_status['failure_message']); ?></p><?php endif;
           ?></div><?php endif;
           if ( ! empty($tracking_status['recovery_message']) ) : ?><div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-recovery-failure"><p role="status"><?php echo esc_html($tracking_status['recovery_message']); ?></p></div><?php endif;
-          if ( $tracking_status['gap'] ) : ?><div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-gap" data-gap-id="<?php echo esc_attr($tracking_status['gap_id']); ?>"><p><?php esc_html_e('Shipment tracking was not synchronized for more than 30 days. Some historical events may be missing.', 'omnivalt'); ?> <button type="button" class="button-link omnivalt-tracking-dismiss"><?php esc_html_e('Dismiss', 'omnivalt'); ?></button></p></div><?php endif;
+          if ( $tracking_status['gap'] ) : ?>
+            <div class="notice notice-warning omnivalt-tracking-notice omnivalt-tracking-gap" data-gap-id="<?php echo esc_attr($tracking_status['gap_id']); ?>">
+              <p>
+                <?php esc_html_e('Shipment tracking was not synchronized for more than 30 days. Some historical events may be missing.', 'omnivalt'); ?>
+                <?php if ( '' !== $tracking_status['gap_id'] ) : ?>
+                  <button type="button" class="button-link omnivalt-tracking-dismiss"><?php esc_html_e('Dismiss', 'omnivalt'); ?></button>
+                <?php endif; ?>
+              </p>
+            </div>
+          <?php endif;
         ?></div>
       <?php endif; ?>
       <?php if ( ! empty($current_courier_calls) ) : ?>

@@ -45,6 +45,15 @@ class OmnivaLt_Api_Omx_Tracking
       || count($body['content']) > 100 || array_values($body['content']) !== $body['content'] ) {
       return $this->failure('invalid_response');
     }
+
+    // OMX documents an exclusive cursor (section 1.10.1). Tolerate one leading echo of the saved ID.
+    // https://www.omniva.lt/wp-content/uploads/sites/5/2024/10/OMX-API-Manual-for-Customers_nov.pdf#page=9
+    $first_event = $body['content'][0] ?? null;
+    if ( false !== $cursor && is_array($first_event) && $cursor === OmnivaLt_Tracking_Sync::event_id($first_event['eventId'] ?? null) ) {
+      array_shift($body['content']);
+      $result['data'] = $body;
+    }
+
     $last_id = false;
     foreach ( $body['content'] as $event ) {
       $id = OmnivaLt_Tracking_Sync::event_id(is_array($event) ? ($event['eventId'] ?? null) : null);
